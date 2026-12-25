@@ -1,953 +1,590 @@
 /*
- * Phần 7: js/02_srs.js
- * Danh sách chức năng chính:
- * - Hằng số thời gian SRS 9 bậc (20/25/30 phút lưu 4 chữ số thập phân ngày; Lv5 1–1.5d, Lv6 3–3.5d, Lv8 5–5.5d, Lv9 8–8.5d, Lv10 10d +2d/lần tối đa 365d)
- * - Đọc trạng thái thẻ (getRecord, getCardState, isCardDue, formatStepLabel)
- * - Thuật toán tính bước kế tiếp (computeNextState) & áp dụng kết quả học (applyReview) hỗ trợ cờ sửa sai cuối vòng (isRetry)
- * - Đặt nhanh cấp độ từ trang Tiến độ (setCardLevel, applyQuickLevel: new / lv1 / master)
- * - Thống kê & nhóm tiến độ (buildProgressIndexByDeck, computeDeckStats, computeDeckStatsFromMeta, aggregateStatsList)
- * - Sinh HTML thanh phân bố & chú thích 9 mức (buildDistBarHtml chỉ render phân đoạn có count > 0, buildDistLegendHtml)
- * - Lấy danh sách thẻ đến hạn ôn xen kẽ từ các bài khác (getCrossDeckCandidates)
+ * js02_srs.js
+ * - Thang 9 bac (bo qua Lv4 va Lv7), luu Unix giay & interval 4 chu so thap phan
+ * - Lv0: chua hoc (KHONG BAO GIO den han)
+ * - Lv1: 20 phut (0.0139 ngay), sai giu Lv1 (Kho) — KHONG tut ve Lv0
+ * - Lv2: 30 phut (0.0208 ngay), nhanh thuong / Kho 1/2 -> 2/2, sai tut Lv1 (Kho)
+ * - Lv3: 30 phut (0.0208 ngay), hoan tat buoc 2/2 len Lv5, sai tut Lv2
+ * - Lv5: 1 - 1.5 ngay, Lv6: 3 - 3.5 ngay, Lv8: 5 - 5.5 ngay, Lv9: 8 - 8.5 ngay
+ * - Lv10: bat dau 10 ngay, moi lan dung +2 ngay (toi da 365 ngay)
+ * - Dung truong `rep` de giu buoc 1/2 <-> 2/2 ma khong bi Code.gs xoa mat
  */
-
 (function () {
   "use strict";
 
-  const App = (window.KnowtApp = window.KnowtApp || {});
-  const C = App.constants;
-  const U = App.utils;
-  const S = App.storage;
+  const App = (window.App = window.App || {});
+  const utils = App.utils;
+  const normalize = App.normalize;
 
-  /* ==================== SRS CONSTANTS ==================== */
-
-  const MINUTE_SEC = 60;
   const DAY_SEC = 86400;
-  const MAX_INTERVAL_DAYS = 365;
+  const MIN_20_DAYS = utils.minutesToDays4(20); // 0.0139 ngay
+  const MIN_30_DAYS = utils.minutesToDays4(30); // 0.0208 ngay
 
-  const SRS_LEVELS = (C && Array.isArray(C.SRS_LEVELS))
-    ? C.SRS_LEVELS.slice()
-    : [0, 1, 2, 3, 5, 6, 8, 9, 10];
+  const LEVELS = [0, 1, 2, 3, 5, 6, 8, 9, 10];
+  const LEARNED_LEVELS = [1, 2, 3, 5, 6, 8, 9, 10];
 
-  // Lưu 4 chữ số thập phân (đơn vị: ngày) để khớp chính xác cột interval trên Google Sheets
-  const MIN_20_DAYS = U.round4(20 / 1440); // 0.0139 ngày
-  const MIN_25_DAYS = U.round4(25 / 1440); // 0.0174 ngày
-  const MIN_30_DAYS = U.round4(30 / 1440); // 0.0208 ngày
-
-  const RANGE_LV5 = { min: 1.0, max: 1.5 };
-  const RANGE_LV6 = { min: 3.0, max: 3.5 };
-  const RANGE_LV8 = { min: 5.0, max: 5.5 };
-  const RANGE_LV9 = { min: 8.0, max: 8.5 };
-  const LV10_START_DAYS = 10;
-  const LV10_STEP_DAYS = 2;
-
-  /* ==================== INTERNAL HELPERS ==================== */
-
-  function createEmptyDist() {
-    return {
-      0: 0,
-      1: 0,
-      2: 0,
-      3: 0,
-      5: 0,
-      6: 0,
-      8: 0,
-      9: 0,
-      10: 0
-    };
-  }
-
-  function createDefaultCardRecord(deckId, cardKey) {
-    return {
-      deckId: U.normalizeDeckId(deckId),
-      cardKey: String(cardKey || "").trim(),
+  const LEVEL_INFO = {
+    0: {
       lv: 0,
-      subStep: 0,
+      label: "Lv0",
+      name: "Chưa học",
+      passRule: "Chưa học bao giờ — trả lời lần đầu vào Lv1 (20 phút)",
+      failRule: "Vào Lv1 (Khó, 20 phút)",
+      bucket: "new",
+    },
+    1: {
+      lv: 1,
+      label: "Lv1",
+      name: "Mới học",
+      passRule: "Hẹn 20 phút → lên Lv2 (hoặc Lv2 Khó 1/2)",
+      failRule: "Giữ ở Lv1 (Khó, 20 phút) — không tụt về Lv0",
+      bucket: "learning",
+    },
+    2: {
+      lv: 2,
+      label: "Lv2",
+      name: "Đang nhớ",
+      passRule: "Hẹn 30 phút (nhánh thường / Khó 1/2→2/2)",
+      failRule: "Tụt về Lv1 (Khó)",
+      bucket: "learning",
+    },
+    3: {
+      lv: 3,
+      label: "Lv3",
+      name: "Chốt nhớ",
+      passRule: "Hẹn 30 phút, hoàn tất bước 2/2 lên Lv5",
+      failRule: "Tụt về Lv2",
+      bucket: "learning",
+    },
+    5: {
+      lv: 5,
+      label: "Lv5",
+      name: "Thuộc",
+      passRule: "1 – 1.5 ngày",
+      failRule: "Tụt về Lv3",
+      bucket: "known",
+    },
+    6: {
+      lv: 6,
+      label: "Lv6",
+      name: "Thuộc vững",
+      passRule: "3 – 3.5 ngày",
+      failRule: "Tụt về Lv5",
+      bucket: "known",
+    },
+    8: {
+      lv: 8,
+      label: "Lv8",
+      name: "Thuộc sâu",
+      passRule: "5 – 5.5 ngày",
+      failRule: "Tụt 1 bậc → Lv6",
+      bucket: "mastered",
+    },
+    9: {
+      lv: 9,
+      label: "Lv9",
+      name: "Rất vững",
+      passRule: "8 – 8.5 ngày",
+      failRule: "Tụt 1 bậc → Lv8",
+      bucket: "mastered",
+    },
+    10: {
+      lv: 10,
+      label: "Lv10",
+      name: "Thành thạo",
+      passRule: "Bắt đầu 10 ngày, mỗi lần đúng +2 ngày (tối đa 365 ngày)",
+      failRule: "Tụt 1 bậc → Lv9",
+      bucket: "mastered",
+    },
+  };
+
+  function emptyEntry() {
+    return {
+      lv: 0,
+      rep: 0,
+      interval: 0,
+      due: 0,
+      lastRev: 0,
+      ease: 2.5,
       hard: false,
-      intervalDays: 0,
-      dueAt: 0,
-      lastReviewedAt: 0,
-      correct: 0,
-      wrong: 0,
-      updatedAt: 0
+      lapses: 0,
+      okCount: 0,
+      wrongCount: 0,
     };
   }
 
-  function cloneRecord(rec) {
+  function safeEntry(raw) {
+    return normalize.normalizeCardEntry(raw) || emptyEntry();
+  }
+
+  function isLearned(raw) {
+    const e = safeEntry(raw);
+    return e.lv >= 1;
+  }
+
+  // Khoa cung: Lv0 KHONG BAO GIO duoc tinh la den han on
+  function isCardDue(raw, nowInput) {
+    const e = safeEntry(raw);
+    if (e.lv <= 0 || e.due <= 0) return false;
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    return e.due <= nowSec;
+  }
+
+  function getBucket(raw) {
+    const e = safeEntry(raw);
+    if (e.lv <= 0) return "new";
+    if (e.lv <= 3) return "learning";
+    if (e.lv <= 6) return "known";
+    return "mastered";
+  }
+
+  function getLevelLabel(raw) {
+    const e = safeEntry(raw);
+    if (e.lv === 0) return "Lv0";
+    if (e.lv === 1 && e.hard) return "Lv1 (Khó)";
+    if (e.lv === 2 && e.hard) return e.rep >= 2 ? "Lv2 (Khó 2/2)" : "Lv2 (Khó 1/2)";
+    if (e.lv === 3) return "Lv3 (2/2)";
+    return "Lv" + e.lv;
+  }
+
+  function getNextLevel(lv) {
+    const n = utils.normalizeLevelNumber(lv);
+    const idx = LEVELS.indexOf(n);
+    if (idx < 0) return 1;
+    if (idx >= LEVELS.length - 1) return 10;
+    return LEVELS[idx + 1];
+  }
+
+  function getPrevLevel(lv, keepLearnedFloor) {
+    const n = utils.normalizeLevelNumber(lv);
+    const minLv = keepLearnedFloor ? 1 : 0;
+    if (n <= minLv) return minLv;
+    const idx = LEVELS.indexOf(n);
+    if (idx <= 0) return minLv;
+    return Math.max(minLv, LEVELS[idx - 1]);
+  }
+
+  function getBaseIntervalDays(lv, isClean) {
+    const n = utils.normalizeLevelNumber(lv);
+    if (n <= 0) return 0;
+    if (n === 1) return MIN_20_DAYS;
+    if (n === 2 || n === 3) return MIN_30_DAYS;
+    if (n === 5) return isClean ? 1.5 : 1;
+    if (n === 6) return isClean ? 3.5 : 3;
+    if (n === 8) return isClean ? 5.5 : 5;
+    if (n === 9) return isClean ? 8.5 : 8;
+    return 10;
+  }
+
+  function applyAnswer(raw, isCorrect, nowInput) {
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    const prev = safeEntry(raw);
+
+    let lv = prev.lv;
+    let rep = prev.rep;
+    let interval = prev.interval;
+    let hard = prev.hard;
+    let lapses = prev.lapses;
+    let okCount = prev.okCount;
+    let wrongCount = prev.wrongCount;
+    let ease = prev.ease || 2.5;
+
+    if (isCorrect) {
+      okCount += 1;
+      const cleanPromotion = !prev.hard && prev.rep >= 2;
+      const normalRangeHigh = !prev.hard && prev.rep >= 1;
+
+      if (lv === 0) {
+        lv = 1;
+        rep = 1;
+        hard = false;
+        interval = MIN_20_DAYS;
+      } else if (lv === 1) {
+        lv = 2;
+        if (prev.hard) {
+          rep = 1; // Kho 1/2
+          hard = true;
+        } else {
+          rep = 1; // Nhanh thuong
+          hard = false;
+        }
+        interval = MIN_30_DAYS;
+      } else if (lv === 2) {
+        if (prev.hard && prev.rep < 2) {
+          // Kho 1/2 -> Kho 2/2 (30 phut)
+          lv = 2;
+          rep = 2;
+          hard = true;
+          interval = MIN_30_DAYS;
+        } else {
+          // Hoan tat buoc 2/2 -> Lv3 (chuan bi len Lv5)
+          lv = 3;
+          rep = prev.hard ? 1 : 2;
+          hard = false;
+          interval = MIN_30_DAYS;
+        }
+      } else if (lv === 3) {
+        lv = 5;
+        rep = 1;
+        hard = false;
+        interval = getBaseIntervalDays(5, cleanPromotion);
+      } else if (lv === 5) {
+        lv = 6;
+        rep = 1;
+        hard = false;
+        interval = getBaseIntervalDays(6, normalRangeHigh);
+      } else if (lv === 6) {
+        lv = 8;
+        rep = 1;
+        hard = false;
+        interval = getBaseIntervalDays(8, normalRangeHigh);
+      } else if (lv === 8) {
+        lv = 9;
+        rep = 1;
+        hard = false;
+        interval = getBaseIntervalDays(9, normalRangeHigh);
+      } else if (lv === 9) {
+        lv = 10;
+        rep = 1;
+        hard = false;
+        interval = 10;
+      } else {
+        lv = 10;
+        rep = Math.max(1, prev.rep + 1);
+        hard = false;
+        const baseDays = Math.max(10, Math.round(prev.interval || 10));
+        interval = Math.min(App.CFG.MAX_INTERVAL_DAYS, baseDays + 2);
+      }
+      ease = utils.round4(utils.clamp(ease + 0.05, 1.3, 4.0));
+    } else {
+      wrongCount += 1;
+      lapses += 1;
+      ease = utils.round4(utils.clamp(ease - 0.2, 1.3, 4.0));
+
+      if (lv <= 1) {
+        // KHONG BAO GIO tut ve Lv0
+        lv = 1;
+        rep = 0;
+        hard = true;
+        interval = MIN_20_DAYS;
+      } else if (lv === 2) {
+        lv = 1;
+        rep = 0;
+        hard = true;
+        interval = MIN_20_DAYS;
+      } else if (lv === 3) {
+        lv = 2;
+        rep = 0;
+        hard = false;
+        interval = MIN_30_DAYS;
+      } else if (lv === 5) {
+        lv = 3;
+        rep = 0;
+        hard = false;
+        interval = MIN_30_DAYS;
+      } else if (lv === 6) {
+        lv = 5;
+        rep = 0;
+        hard = false;
+        interval = 1;
+      } else if (lv === 8) {
+        lv = 6;
+        rep = 0;
+        hard = false;
+        interval = 3;
+      } else if (lv === 9) {
+        lv = 8;
+        rep = 0;
+        hard = false;
+        interval = 5;
+      } else {
+        lv = 9;
+        rep = 0;
+        hard = false;
+        interval = 8;
+      }
+    }
+
+    interval = utils.round4(
+      utils.clamp(interval, MIN_20_DAYS, App.CFG.MAX_INTERVAL_DAYS)
+    );
+    const due = Math.floor(nowSec + interval * DAY_SEC);
+
     return {
-      deckId: rec.deckId,
-      cardKey: rec.cardKey,
-      lv: rec.lv,
-      subStep: rec.subStep,
-      hard: Boolean(rec.hard),
-      intervalDays: rec.intervalDays,
-      dueAt: rec.dueAt,
-      lastReviewedAt: rec.lastReviewedAt,
-      correct: rec.correct,
-      wrong: rec.wrong,
-      updatedAt: rec.updatedAt
+      lv,
+      rep,
+      interval,
+      due,
+      lastRev: nowSec,
+      ease,
+      hard,
+      lapses,
+      okCount,
+      wrongCount,
     };
   }
 
-  function pickRangeDays(minDays, maxDays) {
-    const raw = minDays + Math.random() * (maxDays - minDays);
-    // Làm tròn theo bước 0.1 ngày để hiển thị gọn (1, 1.1, ..., 1.5)
-    return U.round4(Math.round(raw * 10) / 10);
-  }
+  // Nut +/- o man Tien do: da hoc roi san toi thieu luon la Lv1
+  function adjustCardLevel(raw, delta, nowInput) {
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    const prev = safeEntry(raw);
+    const step = delta >= 0 ? 1 : -1;
 
-  function calcDueFromDays(nowTs, days) {
-    if (!Number.isFinite(days) || days <= 0) return nowTs;
-    return nowTs + Math.max(MINUTE_SEC, Math.round(days * DAY_SEC));
-  }
-
-  function markRecordDirty(fullKey) {
-    if (!App.state || !U.isSafeKey(fullKey)) return;
-    if (!App.state.dirtyProgressKeys) App.state.dirtyProgressKeys = {};
-    App.state.dirtyProgressKeys[fullKey] = true;
-  }
-
-  function getLevelMeta(lv) {
-    const norm = U.normalizeLevel(lv);
-    if (C && C.LEVEL_META && C.LEVEL_META[norm]) {
-      return C.LEVEL_META[norm];
-    }
-    return {
-      lv: norm,
-      label: "Lv" + norm,
-      desc: "",
-      cssClass: "lv-" + norm,
-      segClass: "lv-seg-" + norm,
-      dotClass: "dot-lv-" + norm
-    };
-  }
-
-  function formatStepLabel(rec) {
-    if (!rec) return "Lv0";
-    const lv = U.normalizeLevel(rec.lv);
-    const sub = Math.max(0, U.toInt(rec.subStep, 0));
-    const hard = Boolean(rec.hard);
-
-    if (lv === 1) {
-      return hard ? "Lv1 (Khó " + (sub + 1) + "/2)" : "Lv1 (" + (sub + 1) + "/2)";
-    }
-    if (lv === 2 && hard) {
-      return "Lv2 (Khó " + (sub + 1) + "/2)";
-    }
-    if (lv === 3) {
-      return "Lv3 (" + (sub + 1) + "/2)";
-    }
-    return "Lv" + lv;
-  }
-
-  function getNextStepHint(rec) {
-    const lv = rec ? U.normalizeLevel(rec.lv) : 0;
-    const sub = rec ? Math.max(0, U.toInt(rec.subStep, 0)) : 0;
-    const hard = Boolean(rec && rec.hard);
-
-    switch (lv) {
-      case 0: return "Đúng → Lv2 (30 phút)";
-      case 1: return sub < 1 ? "Đúng 1/2 → 20 phút" : "Đúng 2/2 → Lv2 (25 phút)";
-      case 2:
-        if (hard && sub < 1) return "Đúng 1/2 → 30 phút";
-        return "Đúng → Lv3 (30 phút)";
-      case 3: return sub < 1 ? "Đúng 1/2 → 30 phút" : "Đúng 2/2 → Lv5 (1–1.5 ngày)";
-      case 5: return "Đúng → Lv6 (3–3.5 ngày)";
-      case 6: return "Đúng → Lv8 (5–5.5 ngày)";
-      case 8: return "Đúng → Lv9 (8–8.5 ngày)";
-      case 9: return "Đúng → Lv10 (10 ngày)";
-      case 10: {
-        const curDays = rec && rec.intervalDays >= LV10_START_DAYS ? rec.intervalDays : LV10_START_DAYS;
-        const nextDays = Math.min(MAX_INTERVAL_DAYS, U.round4(curDays + LV10_STEP_DAYS));
-        return "Đúng → Giữ Lv10 (" + U.formatIntervalDays(nextDays) + ")";
+    if (step > 0) {
+      let nextLv = getNextLevel(prev.lv);
+      let interval;
+      if (prev.lv === 10) {
+        nextLv = 10;
+        interval = Math.min(
+          App.CFG.MAX_INTERVAL_DAYS,
+          Math.max(10, Math.round(prev.interval || 10)) + 2
+        );
+      } else {
+        interval = getBaseIntervalDays(nextLv, false);
       }
-      default: return "";
-    }
-  }
-
-  /* ==================== READ / CHECK ==================== */
-
-  function getRecord(deckId, cardKey) {
-    if (!App.state || !App.state.progress) return null;
-    const normDeck = U.normalizeDeckId(deckId);
-    const normKey = String(cardKey || "").trim();
-    if (!normDeck || !normKey) return null;
-    const fullKey = U.makeProgressKey(normDeck, normKey);
-    if (!U.isSafeKey(fullKey)) return null;
-    const raw = App.state.progress[fullKey];
-    if (!raw) return null;
-    return cloneRecord(raw);
-  }
-
-  function getCardState(deckId, cardKey) {
-    const existing = getRecord(deckId, cardKey);
-    if (existing) return existing;
-    return createDefaultCardRecord(deckId, cardKey);
-  }
-
-  function isCardDue(rec, nowTs) {
-    if (!rec) return false;
-    const lv = U.normalizeLevel(rec.lv);
-    if (lv <= 0) return false;
-    const now = Number.isFinite(nowTs) ? nowTs : U.nowSec();
-    const dueAt = U.toUnixSec(rec.dueAt);
-    return dueAt <= now;
-  }
-
-  function getCardCategory(rec, nowTs) {
-    if (!rec || U.normalizeLevel(rec.lv) <= 0) return "new";
-    return isCardDue(rec, nowTs) ? "due" : "scheduled";
-  }
-
-  /* ==================== CORE 9-LEVEL TRANSITION ==================== */
-
-  function computeNextState(currentRec, isCorrect, options) {
-    const opts = options || {};
-    const now = Number.isFinite(opts.nowTs) ? opts.nowTs : U.nowSec();
-    const isRetry = Boolean(opts.isRetry);
-
-    const prev = currentRec
-      ? cloneRecord(currentRec)
-      : createDefaultCardRecord(opts.deckId || "", opts.cardKey || "");
-    prev.lv = U.normalizeLevel(prev.lv);
-
-    const next = cloneRecord(prev);
-
-    // Sửa sai cuối vòng: đúng chỉ hoàn thành lượt, không nhảy cấp ngay
-    if (isRetry) {
-      if (isCorrect) {
-        return {
-          prev: prev,
-          next: next,
-          changed: false,
-          isRetry: true,
-          retryCompleted: true,
-          promoted: false,
-          demoted: false,
-          intervalLabel: prev.intervalDays > 0 ? U.formatIntervalDays(prev.intervalDays) : "—",
-          transitionText: "Hoàn thành sửa sai — giữ nguyên " + formatStepLabel(prev),
-          detailText: prev.dueAt > now
-            ? "Hẹn ôn tiếp: " + U.formatDueLabel(prev.dueAt, prev.lv)
-            : "Giữ lịch ôn hiện tại để kiểm tra lại sau."
-        };
-      }
-
-      // Sai lại ngay trong lúc sửa cuối vòng: không tụt thêm bậc nữa, đặt hẹn ngắn nếu đang Lv1
-      next.wrong = Math.max(0, next.wrong + 1);
-      next.subStep = 0;
-      next.hard = true;
-      next.lastReviewedAt = now;
-      next.updatedAt = now;
-      if (next.lv <= 1) {
-        next.lv = 1;
-        next.intervalDays = MIN_20_DAYS;
-        next.dueAt = now + 20 * MINUTE_SEC;
-      }
+      interval = utils.round4(interval);
       return {
-        prev: prev,
-        next: next,
-        changed: true,
-        isRetry: true,
-        retryCompleted: false,
-        promoted: false,
-        demoted: false,
-        intervalLabel: U.formatIntervalDays(next.intervalDays),
-        transitionText: "Vẫn chưa nhớ — giữ " + formatStepLabel(next),
-        detailText: "Thẻ sẽ tiếp tục ở cuối vòng · Hẹn " + U.formatIntervalDays(next.intervalDays)
+        lv: nextLv,
+        rep: 1,
+        interval,
+        due: Math.floor(nowSec + interval * DAY_SEC),
+        lastRev: nowSec,
+        ease: prev.ease || 2.5,
+        hard: false,
+        lapses: prev.lapses,
+        okCount: Math.max(1, prev.okCount),
+        wrongCount: prev.wrongCount,
       };
     }
 
-    let transitionText = "";
-    let intervalLabel = "";
-    let dueSec = now;
-
-    if (isCorrect) {
-      next.correct = Math.max(0, next.correct + 1);
-      next.lastReviewedAt = now;
-      next.updatedAt = now;
-
-      switch (prev.lv) {
-        case 0:
-          // Từ mới trả lời đúng lần đầu → lên Lv2 nhánh thường (30 phút)
-          next.lv = 2;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = MIN_30_DAYS;
-          dueSec = now + 30 * MINUTE_SEC;
-          intervalLabel = "30 phút";
-          transitionText = "Lv0 → Lv2";
-          break;
-
-        case 1:
-          if (prev.subStep < 1) {
-            next.lv = 1;
-            next.subStep = 1;
-            next.hard = true;
-            next.intervalDays = MIN_20_DAYS;
-            dueSec = now + 20 * MINUTE_SEC;
-            intervalLabel = "20 phút";
-            transitionText = "Lv1 (Khó 1/2)";
-          } else {
-            next.lv = 2;
-            next.subStep = 0;
-            next.hard = true;
-            next.intervalDays = MIN_25_DAYS;
-            dueSec = now + 25 * MINUTE_SEC;
-            intervalLabel = "25 phút";
-            transitionText = "Lv1 → Lv2 (Khó)";
-          }
-          break;
-
-        case 2:
-          if (prev.hard && prev.subStep < 1) {
-            next.lv = 2;
-            next.subStep = 1;
-            next.hard = true;
-            next.intervalDays = MIN_30_DAYS;
-            dueSec = now + 30 * MINUTE_SEC;
-            intervalLabel = "30 phút";
-            transitionText = "Lv2 (Khó 1/2)";
-          } else {
-            next.lv = 3;
-            next.subStep = 0;
-            next.hard = false;
-            next.intervalDays = MIN_30_DAYS;
-            dueSec = now + 30 * MINUTE_SEC;
-            intervalLabel = "30 phút";
-            transitionText = prev.hard ? "Lv2 (Khó 2/2) → Lv3" : "Lv2 → Lv3";
-          }
-          break;
-
-        case 3:
-          if (prev.subStep < 1) {
-            next.lv = 3;
-            next.subStep = 1;
-            next.hard = false;
-            next.intervalDays = MIN_30_DAYS;
-            dueSec = now + 30 * MINUTE_SEC;
-            intervalLabel = "30 phút";
-            transitionText = "Lv3 (1/2)";
-          } else {
-            const d5 = pickRangeDays(RANGE_LV5.min, RANGE_LV5.max);
-            next.lv = 5;
-            next.subStep = 0;
-            next.hard = false;
-            next.intervalDays = d5;
-            dueSec = calcDueFromDays(now, d5);
-            intervalLabel = U.formatIntervalDays(d5);
-            transitionText = "Lv3 (2/2) → Lv5";
-          }
-          break;
-
-        case 5: {
-          const d6 = pickRangeDays(RANGE_LV6.min, RANGE_LV6.max);
-          next.lv = 6;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = d6;
-          dueSec = calcDueFromDays(now, d6);
-          intervalLabel = U.formatIntervalDays(d6);
-          transitionText = "Lv5 → Lv6";
-          break;
-        }
-
-        case 6: {
-          const d8 = pickRangeDays(RANGE_LV8.min, RANGE_LV8.max);
-          next.lv = 8;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = d8;
-          dueSec = calcDueFromDays(now, d8);
-          intervalLabel = U.formatIntervalDays(d8);
-          transitionText = "Lv6 → Lv8";
-          break;
-        }
-
-        case 8: {
-          const d9 = pickRangeDays(RANGE_LV9.min, RANGE_LV9.max);
-          next.lv = 9;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = d9;
-          dueSec = calcDueFromDays(now, d9);
-          intervalLabel = U.formatIntervalDays(d9);
-          transitionText = "Lv8 → Lv9";
-          break;
-        }
-
-        case 9:
-          next.lv = 10;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = LV10_START_DAYS;
-          dueSec = calcDueFromDays(now, LV10_START_DAYS);
-          intervalLabel = LV10_START_DAYS + " ngày";
-          transitionText = "Lv9 → Lv10";
-          break;
-
-        case 10: {
-          const base = prev.intervalDays >= LV10_START_DAYS ? prev.intervalDays : LV10_START_DAYS;
-          const nextDays = Math.min(MAX_INTERVAL_DAYS, U.round4(base + LV10_STEP_DAYS));
-          next.lv = 10;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = nextDays;
-          dueSec = calcDueFromDays(now, nextDays);
-          intervalLabel = U.formatIntervalDays(nextDays);
-          transitionText = nextDays >= MAX_INTERVAL_DAYS
-            ? "Lv10 (đã đạt tối đa 365 ngày)"
-            : "Giữ Lv10 (+" + LV10_STEP_DAYS + " ngày)";
-          break;
-        }
-
-        default:
-          next.lv = 2;
-          next.subStep = 0;
-          next.hard = false;
-          next.intervalDays = MIN_30_DAYS;
-          dueSec = now + 30 * MINUTE_SEC;
-          intervalLabel = "30 phút";
-          transitionText = "Lv" + prev.lv + " → Lv2";
-          break;
-      }
-
-      next.dueAt = dueSec;
-    } else {
-      // Xử lý chọn sai theo bảng chuẩn 9 bậc
-      next.wrong = Math.max(0, next.wrong + 1);
-      next.subStep = 0;
-      next.lastReviewedAt = now;
-      next.updatedAt = now;
-
-      switch (prev.lv) {
-        case 0:
-          next.lv = 1;
-          next.hard = true;
-          next.intervalDays = MIN_20_DAYS;
-          dueSec = now + 20 * MINUTE_SEC;
-          intervalLabel = "20 phút";
-          transitionText = "Lv0 → Lv1 (Khó)";
-          break;
-
-        case 1:
-          next.lv = 1;
-          next.hard = true;
-          next.intervalDays = MIN_20_DAYS;
-          dueSec = now + 20 * MINUTE_SEC;
-          intervalLabel = "20 phút";
-          transitionText = "Ở lại Lv1 (Khó)";
-          break;
-
-        case 2:
-          next.lv = 1;
-          next.hard = true;
-          next.intervalDays = MIN_20_DAYS;
-          dueSec = now + 20 * MINUTE_SEC;
-          intervalLabel = "20 phút";
-          transitionText = "Lv2 → Lv1 (Khó)";
-          break;
-
-        case 3:
-          next.lv = 2;
-          next.hard = true;
-          next.intervalDays = MIN_30_DAYS;
-          dueSec = now + 30 * MINUTE_SEC;
-          intervalLabel = "30 phút";
-          transitionText = "Lv3 → Lv2 (Khó)";
-          break;
-
-        case 5:
-          next.lv = 3;
-          next.hard = true;
-          next.intervalDays = MIN_30_DAYS;
-          dueSec = now + 30 * MINUTE_SEC;
-          intervalLabel = "30 phút";
-          transitionText = "Lv5 → Lv3";
-          break;
-
-        case 6:
-          next.lv = 5;
-          next.hard = false;
-          next.intervalDays = RANGE_LV5.min;
-          dueSec = calcDueFromDays(now, RANGE_LV5.min);
-          intervalLabel = U.formatIntervalDays(RANGE_LV5.min);
-          transitionText = "Lv6 → Lv5";
-          break;
-
-        case 8:
-          next.lv = 6;
-          next.hard = false;
-          next.intervalDays = RANGE_LV6.min;
-          dueSec = calcDueFromDays(now, RANGE_LV6.min);
-          intervalLabel = U.formatIntervalDays(RANGE_LV6.min);
-          transitionText = "Lv8 → Lv6";
-          break;
-
-        case 9:
-          next.lv = 8;
-          next.hard = false;
-          next.intervalDays = RANGE_LV8.min;
-          dueSec = calcDueFromDays(now, RANGE_LV8.min);
-          intervalLabel = U.formatIntervalDays(RANGE_LV8.min);
-          transitionText = "Lv9 → Lv8";
-          break;
-
-        case 10:
-          next.lv = 9;
-          next.hard = false;
-          next.intervalDays = RANGE_LV9.min;
-          dueSec = calcDueFromDays(now, RANGE_LV9.min);
-          intervalLabel = U.formatIntervalDays(RANGE_LV9.min);
-          transitionText = "Lv10 → Lv9";
-          break;
-
-        default:
-          next.lv = 1;
-          next.hard = true;
-          next.intervalDays = MIN_20_DAYS;
-          dueSec = now + 20 * MINUTE_SEC;
-          intervalLabel = "20 phút";
-          transitionText = "Lv" + prev.lv + " → Lv1 (Khó)";
-          break;
-      }
-
-      next.dueAt = dueSec;
+    if (prev.lv <= 0) {
+      return emptyEntry();
     }
 
+    const downLv = getPrevLevel(prev.lv, true);
+    const interval = utils.round4(getBaseIntervalDays(downLv, false));
     return {
-      prev: prev,
-      next: next,
-      changed: true,
-      isRetry: false,
-      retryCompleted: false,
-      promoted: next.lv > prev.lv,
-      demoted: next.lv < prev.lv,
-      intervalLabel: intervalLabel,
-      transitionText: transitionText,
-      detailText: transitionText + " · Hẹn lại sau " + intervalLabel
+      lv: downLv,
+      rep: 0,
+      interval,
+      due: Math.floor(nowSec + interval * DAY_SEC),
+      lastRev: nowSec,
+      ease: prev.ease || 2.5,
+      hard: downLv === 1,
+      lapses: prev.lapses,
+      okCount: prev.okCount,
+      wrongCount: prev.wrongCount,
     };
   }
 
-  function applyReview(deckId, cardKey, isCorrect, options) {
-    const opts = options || {};
-    const normDeck = U.normalizeDeckId(deckId);
-    const normKey = String(cardKey || "").trim();
-    if (!normDeck || !normKey) return null;
+  function formatIntervalShort(days) {
+    const d = Number(days) || 0;
+    if (d <= 0) return "Chưa học";
+    const mins = Math.round(d * 1440);
+    if (mins < 60) return mins + " phút";
+    if (mins < 1440) {
+      const h = Math.round((mins / 60) * 10) / 10;
+      return h + " giờ";
+    }
+    const r = Math.round(d * 10) / 10;
+    return r + " ngày";
+  }
 
-    const fullKey = U.makeProgressKey(normDeck, normKey);
-    const current = getCardState(normDeck, normKey);
-    const result = computeNextState(current, Boolean(isCorrect), {
-      deckId: normDeck,
-      cardKey: normKey,
-      isRetry: Boolean(opts.isRetry),
-      nowTs: opts.nowTs
+  function formatDueText(raw, nowInput) {
+    const e = safeEntry(raw);
+    if (e.lv <= 0) return "Chưa học";
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    if (e.due <= nowSec) return "Đến hạn ôn";
+
+    const diffSec = e.due - nowSec;
+    const mins = Math.max(1, Math.ceil(diffSec / 60));
+    if (mins < 60) return "Còn " + mins + " phút";
+    const hrs = Math.round((mins / 60) * 10) / 10;
+    if (hrs < 24) return "Còn " + hrs + " giờ";
+    const days = Math.round((diffSec / DAY_SEC) * 10) / 10;
+    return "Còn " + days + " ngày";
+  }
+
+  function emptyByLevel() {
+    const m = {};
+    LEVELS.forEach((lv) => {
+      m[lv] = 0;
     });
-
-    if (result.changed && U.isSafeKey(fullKey)) {
-      App.state.progress[fullKey] = result.next;
-      markRecordDirty(fullKey);
-      if (opts.persist !== false && S) {
-        S.saveState(Boolean(opts.immediate));
-      }
-    }
-
-    return result;
+    return m;
   }
 
-  /* ==================== QUICK LEVEL SET (PROGRESS SCREEN) ==================== */
-
-  function setCardLevel(deckId, cardKey, targetLv, options) {
-    const opts = options || {};
-    const normDeck = U.normalizeDeckId(deckId);
-    const normKey = String(cardKey || "").trim();
-    if (!normDeck || !normKey) return null;
-
-    const now = Number.isFinite(opts.nowTs) ? opts.nowTs : U.nowSec();
-    const lv = U.normalizeLevel(targetLv);
-    const fullKey = U.makeProgressKey(normDeck, normKey);
-    const prev = getCardState(normDeck, normKey);
-    const next = cloneRecord(prev);
-
-    next.deckId = normDeck;
-    next.cardKey = normKey;
-    next.lv = lv;
-    next.subStep = 0;
-    next.updatedAt = now;
-
-    if (opts.resetCounts) {
-      next.correct = 0;
-      next.wrong = 0;
-    }
-
-    switch (lv) {
-      case 0:
-        next.hard = false;
-        next.intervalDays = 0;
-        next.dueAt = 0;
-        if (opts.resetCounts) next.lastReviewedAt = 0;
-        break;
-      case 1:
-        next.hard = opts.hard !== undefined ? Boolean(opts.hard) : true;
-        next.intervalDays = MIN_20_DAYS;
-        next.dueAt = opts.dueNow !== false ? now : now + 20 * MINUTE_SEC;
-        next.lastReviewedAt = now;
-        break;
-      case 2:
-        next.hard = Boolean(opts.hard);
-        next.intervalDays = MIN_30_DAYS;
-        next.dueAt = opts.dueNow ? now : now + 30 * MINUTE_SEC;
-        next.lastReviewedAt = now;
-        break;
-      case 3:
-        next.hard = false;
-        next.intervalDays = MIN_30_DAYS;
-        next.dueAt = opts.dueNow ? now : now + 30 * MINUTE_SEC;
-        next.lastReviewedAt = now;
-        break;
-      case 5:
-        next.hard = false;
-        next.intervalDays = RANGE_LV5.min;
-        next.dueAt = opts.dueNow ? now : calcDueFromDays(now, RANGE_LV5.min);
-        next.lastReviewedAt = now;
-        break;
-      case 6:
-        next.hard = false;
-        next.intervalDays = RANGE_LV6.min;
-        next.dueAt = opts.dueNow ? now : calcDueFromDays(now, RANGE_LV6.min);
-        next.lastReviewedAt = now;
-        break;
-      case 8:
-        next.hard = false;
-        next.intervalDays = RANGE_LV8.min;
-        next.dueAt = opts.dueNow ? now : calcDueFromDays(now, RANGE_LV8.min);
-        next.lastReviewedAt = now;
-        break;
-      case 9:
-        next.hard = false;
-        next.intervalDays = RANGE_LV9.min;
-        next.dueAt = opts.dueNow ? now : calcDueFromDays(now, RANGE_LV9.min);
-        next.lastReviewedAt = now;
-        break;
-      case 10: {
-        const d10 = Number.isFinite(opts.intervalDays) && opts.intervalDays >= LV10_START_DAYS
-          ? Math.min(MAX_INTERVAL_DAYS, U.round4(opts.intervalDays))
-          : LV10_START_DAYS;
-        next.hard = false;
-        next.intervalDays = d10;
-        next.dueAt = opts.dueNow ? now : calcDueFromDays(now, d10);
-        next.lastReviewedAt = now;
-        break;
-      }
-      default:
-        break;
-    }
-
-    if (U.isSafeKey(fullKey)) {
-      App.state.progress[fullKey] = next;
-      markRecordDirty(fullKey);
-      if (opts.persist !== false && S) {
-        S.saveState(Boolean(opts.immediate));
-      }
-    }
-
-    return { prev: prev, next: next };
+  function getProgressBarSegments(stats) {
+    const total = Math.max(1, Number(stats && stats.total) || 0);
+    const by = (stats && stats.byLevel) || emptyByLevel();
+    const pct = (n) => Math.max(0, Math.min(100, (n / total) * 100));
+    return {
+      mastered: pct((by[8] || 0) + (by[9] || 0) + (by[10] || 0)),
+      known: pct((by[5] || 0) + (by[6] || 0)),
+      mid: pct((by[2] || 0) + (by[3] || 0)),
+      lv1: pct(by[1] || 0),
+    };
   }
 
-  function applyQuickLevel(deckId, cardKey, preset, options) {
-    const mode = String(preset || "").toLowerCase();
-    const opts = options || {};
-    if (mode === "new" || mode === "lv0" || mode === "reset") {
-      return setCardLevel(deckId, cardKey, 0, {
-        resetCounts: Boolean(opts.resetCounts),
-        immediate: opts.immediate,
-        persist: opts.persist
+  function computeDeckStatsFromMeta(deck, progressByDeck, nowInput) {
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    const deckId = deck && deck.id ? deck.id : "";
+    const deckProg =
+      progressByDeck && progressByDeck[deckId] && typeof progressByDeck[deckId] === "object"
+        ? progressByDeck[deckId]
+        : {};
+    const cards = Array.isArray(deck && deck.cards) ? deck.cards : null;
+    const total =
+      cards && cards.length > 0
+        ? cards.length
+        : Math.max(0, Number(deck && (deck.count !== undefined ? deck.count : deck.cardCount)) || 0);
+
+    let due = 0;
+    let newCount = 0;
+    let learningCount = 0;
+    let knownCount = 0;
+    let masteredCount = 0;
+    const byLevel = emptyByLevel();
+
+    if (cards && cards.length > 0) {
+      cards.forEach((card) => {
+        const rec =
+          App.data && typeof App.data.getCardProgress === "function"
+            ? App.data.getCardProgress(deckId, card)
+            : safeEntry(deckProg[card.key]);
+        byLevel[rec.lv] = (byLevel[rec.lv] || 0) + 1;
+
+        if (rec.lv <= 0) {
+          newCount += 1;
+        } else {
+          if (rec.lv <= 3) learningCount += 1;
+          else if (rec.lv <= 6) knownCount += 1;
+          else masteredCount += 1;
+          if (isCardDue(rec, nowSec)) due += 1;
+        }
       });
-    }
-    if (mode === "lv1" || mode === "hard") {
-      return setCardLevel(deckId, cardKey, 1, {
-        hard: true,
-        dueNow: true,
-        immediate: opts.immediate,
-        persist: opts.persist
+    } else {
+      let tracked = 0;
+      Object.keys(deckProg).forEach((cardKey) => {
+        const rec = safeEntry(deckProg[cardKey]);
+        if (rec.lv <= 0) return;
+        tracked += 1;
+        byLevel[rec.lv] = (byLevel[rec.lv] || 0) + 1;
+        if (rec.lv <= 3) learningCount += 1;
+        else if (rec.lv <= 6) knownCount += 1;
+        else masteredCount += 1;
+        if (isCardDue(rec, nowSec)) due += 1;
       });
+      newCount = Math.max(0, total - tracked);
+      byLevel[0] = newCount;
     }
-    if (mode === "master" || mode === "lv10" || mode === "known") {
-      return setCardLevel(deckId, cardKey, 10, {
-        intervalDays: LV10_START_DAYS,
-        dueNow: false,
-        immediate: opts.immediate,
-        persist: opts.persist
-      });
-    }
-    return null;
+
+    const studied = learningCount + knownCount + masteredCount;
+    const masteredPct = total > 0 ? Math.round((masteredCount / total) * 100) : 0;
+
+    const stats = {
+      total,
+      studied,
+      due,
+      newCount,
+      learningCount,
+      knownCount,
+      masteredCount,
+      masteredPct,
+      byLevel,
+    };
+    stats.segPcts = getProgressBarSegments(stats);
+    return stats;
   }
 
-  /* ==================== STATS & DISTRIBUTION ==================== */
-
-  function buildProgressIndexByDeck() {
-    const index = Object.create(null);
-    const map = (App.state && App.state.progress) || {};
-    const keys = Object.keys(map);
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      if (!U.isSafeKey(k)) continue;
-      const rec = map[k];
-      if (!rec) continue;
-      const dId = U.normalizeDeckId(rec.deckId);
-      if (!dId || !U.isSafeKey(dId)) continue;
-      if (!index[dId]) index[dId] = [];
-      index[dId].push(rec);
-    }
+  function buildProgressIndexByDeck(allDecks, progressByDeck, nowInput) {
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    const index = {};
+    (allDecks || []).forEach((deck) => {
+      if (!deck || !deck.id) return;
+      index[deck.id] = computeDeckStatsFromMeta(deck, progressByDeck, nowSec);
+    });
     return index;
   }
 
-  function finalizeStats(dist, total, due, learning, reviewing, mastered, hard, lv10) {
-    const safeTotal = Math.max(0, U.toInt(total, 0));
-    let weightedSum = 0;
-    for (let i = 0; i < SRS_LEVELS.length; i++) {
-      const lv = SRS_LEVELS[i];
-      const cnt = dist[lv] || 0;
-      weightedSum += cnt * lv;
-    }
-    const newCount = Math.max(0, dist[0] || 0);
-    const started = Math.max(0, safeTotal - newCount);
-    const progressPct = safeTotal > 0
-      ? Math.min(100, Math.round((weightedSum / (safeTotal * 10)) * 100))
-      : 0;
-
-    return {
-      total: safeTotal,
-      due: due,
-      newCount: newCount,
-      learning: learning,
-      reviewing: reviewing,
-      mastered: mastered,
-      hard: hard,
-      lv10: lv10,
-      started: started,
-      progressPct: progressPct,
-      dist: dist
-    };
-  }
-
-  function computeDeckStats(cards, deckId, nowTs) {
-    const list = Array.isArray(cards) ? cards : [];
-    const now = Number.isFinite(nowTs) ? nowTs : U.nowSec();
-    const normDeck = U.normalizeDeckId(deckId);
-    const dist = createEmptyDist();
-
-    let due = 0;
-    let learning = 0;
-    let reviewing = 0;
-    let mastered = 0;
-    let hard = 0;
-    let lv10 = 0;
-
-    for (let i = 0; i < list.length; i++) {
-      const card = list[i];
-      const cardKey = card && (card.cardKey || card.key || card.id || ("idx:" + i));
-      const rec = getCardState(card && card.deckId ? card.deckId : normDeck, cardKey);
-      const lv = U.normalizeLevel(rec.lv);
-      dist[lv] = (dist[lv] || 0) + 1;
-
-      if (lv > 0 && isCardDue(rec, now)) due++;
-      if (lv >= 1 && lv <= 3) learning++;
-      if (lv === 5 || lv === 6) reviewing++;
-      if (lv >= 8) mastered++;
-      if (rec.hard) hard++;
-      if (lv === 10) lv10++;
-    }
-
-    return finalizeStats(dist, list.length, due, learning, reviewing, mastered, hard, lv10);
-  }
-
-  function computeDeckStatsFromMeta(deckMeta, progressIndex, nowTs) {
-    const meta = deckMeta || {};
-    const normDeck = U.normalizeDeckId(meta.id || "");
-    const now = Number.isFinite(nowTs) ? nowTs : U.nowSec();
-    const recs = (progressIndex && progressIndex[normDeck]) || [];
-    const dist = createEmptyDist();
-
-    let tracked = 0;
-    let due = 0;
-    let learning = 0;
-    let reviewing = 0;
-    let mastered = 0;
-    let hard = 0;
-    let lv10 = 0;
-
-    for (let i = 0; i < recs.length; i++) {
-      const rec = recs[i];
-      const lv = U.normalizeLevel(rec.lv);
-      if (lv <= 0) continue;
-      tracked++;
-      dist[lv] = (dist[lv] || 0) + 1;
-      if (isCardDue(rec, now)) due++;
-      if (lv >= 1 && lv <= 3) learning++;
-      if (lv === 5 || lv === 6) reviewing++;
-      if (lv >= 8) mastered++;
-      if (rec.hard) hard++;
-      if (lv === 10) lv10++;
-    }
-
-    const metaCount = Math.max(0, U.toInt(meta.count, 0));
-    const total = Math.max(metaCount, tracked);
-    dist[0] = Math.max(0, total - tracked);
-
-    return finalizeStats(dist, total, due, learning, reviewing, mastered, hard, lv10);
-  }
-
-  function aggregateStatsList(statsList) {
-    const list = Array.isArray(statsList) ? statsList : [];
-    const dist = createEmptyDist();
+  function aggregateStats(statsList) {
     let total = 0;
+    let studied = 0;
     let due = 0;
-    let learning = 0;
-    let reviewing = 0;
-    let mastered = 0;
-    let hard = 0;
-    let lv10 = 0;
+    let newCount = 0;
+    let learningCount = 0;
+    let knownCount = 0;
+    let masteredCount = 0;
+    const byLevel = emptyByLevel();
 
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i];
-      if (!s) continue;
+    (statsList || []).forEach((s) => {
+      if (!s) return;
       total += s.total || 0;
+      studied += s.studied || 0;
       due += s.due || 0;
-      learning += s.learning || 0;
-      reviewing += s.reviewing || 0;
-      mastered += s.mastered || 0;
-      hard += s.hard || 0;
-      lv10 += s.lv10 || 0;
-      if (s.dist) {
-        for (let j = 0; j < SRS_LEVELS.length; j++) {
-          const lv = SRS_LEVELS[j];
-          dist[lv] += s.dist[lv] || 0;
-        }
-      }
-    }
-
-    return finalizeStats(dist, total, due, learning, reviewing, mastered, hard, lv10);
-  }
-
-  /* ==================== DIST BAR & LEGEND HTML ==================== */
-
-  function buildDistBarHtml(dist, total) {
-    const safeDist = dist || {};
-    const safeTotal = Math.max(0, U.toInt(total, 0));
-    if (safeTotal <= 0) return "";
-
-    // Chỉ render phân đoạn có count > 0 để không sinh vạch màu giả tại mức 0%
-    const parts = [];
-    for (let i = 0; i < SRS_LEVELS.length; i++) {
-      const lv = SRS_LEVELS[i];
-      const count = Math.max(0, U.toInt(safeDist[lv], 0));
-      if (count <= 0) continue;
-      const pct = ((count / safeTotal) * 100).toFixed(2);
-      const meta = getLevelMeta(lv);
-      const title = U.escapeHtml(meta.label + ": " + count + " từ (" + pct.replace(/\.00$/, "") + "%)");
-      parts.push(
-        '<span class="lv-seg ' + meta.segClass + '" style="width:' + pct + '%" title="' + title + '"></span>'
-      );
-    }
-    return parts.join("");
-  }
-
-  function buildDistLegendHtml(dist, options) {
-    const opts = options || {};
-    const safeDist = dist || {};
-    const parts = [];
-    for (let i = 0; i < SRS_LEVELS.length; i++) {
-      const lv = SRS_LEVELS[i];
-      const count = Math.max(0, U.toInt(safeDist[lv], 0));
-      if (!opts.showZero && count <= 0) continue;
-      const meta = getLevelMeta(lv);
-      parts.push(
-        '<span class="legend-item">' +
-          '<span class="legend-dot ' + meta.dotClass + '"></span>' +
-          '<span>' + U.escapeHtml(meta.label) + ": " + count + "</span>" +
-        "</span>"
-      );
-    }
-    return parts.join("");
-  }
-
-  /* ==================== CROSS-DECK DUE CANDIDATES ==================== */
-
-  function getCrossDeckCandidates(excludeDeckIds, limit, options) {
-    const opts = options || {};
-    const maxItems = Math.max(0, U.toInt(limit, 0));
-    if (maxItems <= 0 || !App.state || !App.state.progress) return [];
-
-    const now = Number.isFinite(opts.nowTs) ? opts.nowTs : U.nowSec();
-    const excludedDecks = new Set();
-    if (Array.isArray(excludeDeckIds)) {
-      excludeDeckIds.forEach(function (id) {
-        const nd = U.normalizeDeckId(id);
-        if (nd) excludedDecks.add(nd);
+      newCount += s.newCount || 0;
+      learningCount += s.learningCount || 0;
+      knownCount += s.knownCount || 0;
+      masteredCount += s.masteredCount || 0;
+      LEVELS.forEach((lv) => {
+        byLevel[lv] += (s.byLevel && s.byLevel[lv]) || 0;
       });
-    } else if (excludeDeckIds instanceof Set) {
-      excludeDeckIds.forEach(function (id) {
-        const nd = U.normalizeDeckId(id);
-        if (nd) excludedDecks.add(nd);
-      });
-    }
-
-    const allowedDecks = opts.allowedDeckIds instanceof Set ? opts.allowedDeckIds : null;
-    const excludedCards = opts.excludeFullKeys instanceof Set ? opts.excludeFullKeys : null;
-
-    const candidates = [];
-    const map = App.state.progress;
-    const keys = Object.keys(map);
-    for (let i = 0; i < keys.length; i++) {
-      const fullKey = keys[i];
-      if (!U.isSafeKey(fullKey)) continue;
-      if (excludedCards && excludedCards.has(fullKey)) continue;
-      const rec = map[fullKey];
-      if (!rec) continue;
-      const dId = U.normalizeDeckId(rec.deckId);
-      if (!dId || excludedDecks.has(dId)) continue;
-      if (allowedDecks && !allowedDecks.has(dId)) continue;
-      if (!isCardDue(rec, now)) continue;
-      candidates.push(cloneRecord(rec));
-    }
-
-    // Ưu tiên từ quá hạn lâu hơn, sau đó đến mức thấp hơn (dễ quên hơn)
-    candidates.sort(function (a, b) {
-      if (a.dueAt !== b.dueAt) return a.dueAt - b.dueAt;
-      if (a.lv !== b.lv) return a.lv - b.lv;
-      return b.wrong - a.wrong;
     });
 
-    return candidates.slice(0, maxItems);
+    const out = {
+      total,
+      studied,
+      due,
+      newCount,
+      learningCount,
+      knownCount,
+      masteredCount,
+      masteredPct: total > 0 ? Math.round((masteredCount / total) * 100) : 0,
+      byLevel,
+    };
+    out.segPcts = getProgressBarSegments(out);
+    return out;
   }
 
-  /* ==================== EXPORT TO NAMESPACE ==================== */
+  function computeFolderStats(decks, progressByDeck, nowInput) {
+    const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
+    const list = (decks || []).map((d) =>
+      computeDeckStatsFromMeta(d, progressByDeck, nowSec)
+    );
+    const agg = aggregateStats(list);
+    agg.deckCount = (decks || []).length;
+    return agg;
+  }
+
+  function computeGlobalStats(decks, progressByDeck, nowInput) {
+    return computeFolderStats(decks, progressByDeck, nowInput);
+  }
 
   App.srs = {
-    SRS_LEVELS: SRS_LEVELS,
-    MIN_20_DAYS: MIN_20_DAYS,
-    MIN_25_DAYS: MIN_25_DAYS,
-    MIN_30_DAYS: MIN_30_DAYS,
-    MAX_INTERVAL_DAYS: MAX_INTERVAL_DAYS,
-    LV10_START_DAYS: LV10_START_DAYS,
-    LV10_STEP_DAYS: LV10_STEP_DAYS,
-    createEmptyDist: createEmptyDist,
-    createDefaultCardRecord: createDefaultCardRecord,
-    getLevelMeta: getLevelMeta,
-    formatStepLabel: formatStepLabel,
-    getNextStepHint: getNextStepHint,
-    getRecord: getRecord,
-    getCardState: getCardState,
-    isCardDue: isCardDue,
-    getCardCategory: getCardCategory,
-    computeNextState: computeNextState,
-    applyReview: applyReview,
-    setCardLevel: setCardLevel,
-    applyQuickLevel: applyQuickLevel,
-    buildProgressIndexByDeck: buildProgressIndexByDeck,
-    computeDeckStats: computeDeckStats,
-    computeDeckStatsFromMeta: computeDeckStatsFromMeta,
-    aggregateStatsList: aggregateStatsList,
-    buildDistBarHtml: buildDistBarHtml,
-    buildDistLegendHtml: buildDistLegendHtml,
-    getCrossDeckCandidates: getCrossDeckCandidates
+    DAY_SEC,
+    MIN_20_DAYS,
+    MIN_30_DAYS,
+    LEVELS,
+    LEARNED_LEVELS,
+    LEVEL_INFO,
+    emptyEntry,
+    safeEntry,
+    isLearned,
+    isCardDue,
+    getBucket,
+    getLevelLabel,
+    getNextLevel,
+    getPrevLevel,
+    getBaseIntervalDays,
+    applyAnswer,
+    adjustCardLevel,
+    formatIntervalShort,
+    formatDueText,
+    getProgressBarSegments,
+    buildProgressIndexByDeck,
+    computeDeckStatsFromMeta,
+    computeFolderStats,
+    computeGlobalStats,
+    aggregateStats,
+    mergeCardEntry: normalize.mergeCardEntry,
   };
 })();
