@@ -187,9 +187,7 @@
       '<article class="folder-card" data-folder-path="' +
       ui.escapeHtml(folder.path) +
       '">' +
-      '<div class="card-top" data-action="open-folder" data-folder-path="' +
-      ui.escapeHtml(folder.path) +
-      '">' +
+      '<div class="card-top">' +
       '<div class="card-title-wrap">' +
       '<span class="folder-icon" aria-hidden="true">📁</span>' +
       '<h3 class="card-title">' +
@@ -459,37 +457,69 @@
       return;
     }
 
+    // 1) Uu tien xu ly cac nut chuc nang (co data-action)
     const actionEl = ev.target.closest("[data-action]");
-    if (!actionEl) return;
+    if (actionEl) {
+      const action = actionEl.getAttribute("data-action");
+      const folderPath = actionEl.getAttribute("data-folder-path") || "";
+      const deckId = actionEl.getAttribute("data-deck-id") || "";
 
-    const action = actionEl.getAttribute("data-action");
-    const folderPath = actionEl.getAttribute("data-folder-path") || "";
-    const deckId = actionEl.getAttribute("data-deck-id") || "";
+      if (action === "open-folder") {
+        navigateTo(folderPath);
+      } else if (action === "study-folder") {
+        startFolderReview(folderPath, "smart");
+      } else if (action === "due-folder") {
+        startFolderReview(folderPath, "due");
+      } else if (action === "progress-folder") {
+        progress.open({ folderPath });
+      } else if (action === "study-deck") {
+        App.audio.unlockAudio();
+        if (App.quiz) App.quiz.startDeck(deckId, { mode: "smart" });
+      } else if (action === "due-deck") {
+        App.audio.unlockAudio();
+        if (App.quiz) App.quiz.startDeck(deckId, { mode: "due" });
+      } else if (action === "progress-deck") {
+        progress.open({ deckId });
+      } else if (action === "delete-deck") {
+        const deck = App.data.getDeckById(deckId);
+        if (!deck) return;
+        if (window.confirm('Xóa bài tự nhập "' + deck.name + '" và tiến độ của bài này?')) {
+          App.data.deleteCustomDeck(deckId);
+          ui.toast("Đã xóa bài tự nhập.", "info");
+          render();
+        }
+      }
+      return;
+    }
 
-    if (action === "open-folder") {
-      navigateTo(folderPath);
-    } else if (action === "study-folder") {
-      startFolderReview(folderPath, "smart");
-    } else if (action === "due-folder") {
-      startFolderReview(folderPath, "due");
-    } else if (action === "progress-folder") {
-      progress.open({ folderPath });
-    } else if (action === "study-deck") {
+    // 2) Bo qua neu bam khe trong trong thanh nut hoac phan tu tuong tac khac
+    if (ev.target.closest(".card-actions, button, a, input, select, textarea, label")) {
+      return;
+    }
+
+    const sel = window.getSelection ? window.getSelection() : null;
+
+    // 3) Bam vung noi dung / vung trong tren the thu muc -> mo thu muc
+    const folderCard = ev.target.closest(".folder-card");
+    if (folderCard) {
+      if (sel && sel.toString().trim() && sel.anchorNode && folderCard.contains(sel.anchorNode)) {
+        return;
+      }
+      const folderPath = folderCard.getAttribute("data-folder-path") || "";
+      if (folderPath) navigateTo(folderPath);
+      return;
+    }
+
+    // 4) Bam vung noi dung / vung trong tren the bai hoc -> bat dau hoc bai
+    const deckCard = ev.target.closest(".deck-card");
+    if (deckCard) {
+      if (sel && sel.toString().trim() && sel.anchorNode && deckCard.contains(sel.anchorNode)) {
+        return;
+      }
+      const deckId = deckCard.getAttribute("data-deck-id") || "";
+      if (!deckId) return;
       App.audio.unlockAudio();
       if (App.quiz) App.quiz.startDeck(deckId, { mode: "smart" });
-    } else if (action === "due-deck") {
-      App.audio.unlockAudio();
-      if (App.quiz) App.quiz.startDeck(deckId, { mode: "due" });
-    } else if (action === "progress-deck") {
-      progress.open({ deckId });
-    } else if (action === "delete-deck") {
-      const deck = App.data.getDeckById(deckId);
-      if (!deck) return;
-      if (window.confirm('Xóa bài tự nhập "' + deck.name + '" và tiến độ của bài này?')) {
-        App.data.deleteCustomDeck(deckId);
-        ui.toast("Đã xóa bài tự nhập.", "info");
-        render();
-      }
     }
   }
 
