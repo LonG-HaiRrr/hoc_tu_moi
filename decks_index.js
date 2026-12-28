@@ -1,8 +1,7 @@
 // File tự động sinh bởi code_python_tudongcapnhat_baihoc.py
 window.DECK_INDEX = {
-  "generatedAt": 1798448787,
-  "generatedAtIso": "2026-12-28T09:06:27Z",
-  "syncUrl": "https://script.google.com/macros/s/AKfycby2SQ_gT1H2tQe7Li2wqxlNyZemzbrb0TczzHDJTs7w2tFi8aY3e3pPQaXRDBkJmJE/exec",
+  "generatedAt": 1798449389,
+  "generatedAtIso": "2026-12-28T09:16:29Z",
   "totalDecks": 5,
   "decks": [
     {

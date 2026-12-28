@@ -3,8 +3,8 @@
  * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, giới hạn SRS)
  * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, lọc URL)
  * - normalize (chuẩn hóa settings, progress đúng 10 trường Code.gs, wordEdits, customDecks)
- * - storage (loadState, saveState, dirtyDecks, backup/export, getEffectiveSyncUrl/Info)
- * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ, chuyển màn hình, modal, tự hiện URL mặc định)
+ * - storage (loadState, saveState, dirtyDecks, backup/export, luôn lấy trực tiếp DEFAULT_SYNC_URL)
+ * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ, chuyển màn hình, modal, hiện URL mặc định)
  */
 (function () {
   "use strict";
@@ -23,7 +23,7 @@
     STORAGE_KEY: "knowt_web_srs_state_v1",
     BACKUP_SCHEMA: 5,
     CODE_GS_SCHEMA: 1,
-    // Bấm nút "Sao chép" ở Apps Script (Ứng dụng web -> URL) rồi dán đè vào đây để tránh nhầm I/l
+    // Web JS chỉ dùng duy nhất URL này (độc lập với Python và decks_index.js)
     DEFAULT_SYNC_URL: "https://script.google.com/macros/s/AKfycbz5duFcWVQGckaeLq42-QYRhJvtTegkglskfRAidJamxBbPLgwxz9-INrJ8DUWEyMYS/exec",
     SYNC_TOKEN: "",
     SYNC_TIMEOUT_MS: 25000,
@@ -171,7 +171,7 @@
       autoNextDelayMs: 900,
       ttsRate: 1.0,
       ttsEngine: "auto",
-      syncUrl: "",
+      syncUrl: utils.cleanSyncUrl(CFG.DEFAULT_SYNC_URL),
       syncToken: "",
       autoSync: true,
       fsQMain: CFG.FONT_DEFAULTS.fsQMain,
@@ -257,7 +257,8 @@
       ? src.ttsEngine
       : "auto";
 
-    base.syncUrl = utils.cleanSyncUrl(src.syncUrl);
+    // Luôn ép về DEFAULT_SYNC_URL, bỏ qua URL cũ trong localStorage/backup/form
+    base.syncUrl = utils.cleanSyncUrl(CFG.DEFAULT_SYNC_URL);
     base.syncToken =
       typeof src.syncToken === "string" ? src.syncToken.trim() : "";
     base.autoSync =
@@ -761,20 +762,13 @@
     };
   }
 
+  // Chỉ lấy duy nhất CFG.DEFAULT_SYNC_URL, không đọc localStorage hay decks_index.js
   function getEffectiveSyncUrlInfo() {
-    const st = getState();
-    const fromSettings = utils.cleanSyncUrl(st.settings && st.settings.syncUrl);
-    if (fromSettings) return { url: fromSettings, source: "settings" };
-
-    const idxObj = window.DECK_INDEX || window.DECKS_INDEX;
-    const fromIndex = utils.cleanSyncUrl(idxObj && idxObj.syncUrl);
-    if (fromIndex) return { url: fromIndex, source: "decks_index" };
-
     return { url: utils.cleanSyncUrl(CFG.DEFAULT_SYNC_URL), source: "default" };
   }
 
   function getEffectiveSyncUrl() {
-    return getEffectiveSyncUrlInfo().url;
+    return utils.cleanSyncUrl(CFG.DEFAULT_SYNC_URL);
   }
 
   function getEffectiveSyncToken() {
@@ -807,10 +801,8 @@
     setTimeout(() => {
       const urlInput = document.getElementById("set-sync-url");
       if (!urlInput) return;
-      if (!utils.cleanSyncUrl(urlInput.value)) {
-        const eff = getEffectiveSyncUrl();
-        if (eff) urlInput.value = eff;
-      }
+      const eff = getEffectiveSyncUrl();
+      if (eff) urlInput.value = eff;
     }, 0);
   }
 

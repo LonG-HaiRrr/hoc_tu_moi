@@ -4,12 +4,12 @@
 Phần 2: code_python_tudongcapnhat_baihoc.py
 Danh sách chức năng chính:
 - normalize_text / normalize_key_text (chuẩn hóa xuống dòng \\n -> \n, Unicode NFC và khóa tìm kiếm)
-- http_get_json / http_post_json (gọi HTTP GET/POST tới Google Apps Script qua thư viện chuẩn)
+- http_get_json / http_post_json (gọi HTTP GET/POST tới Google Apps Script qua thư viện chuẩn, báo lỗi rõ nếu gặp HTML)
 - fetch_pending_edits (kéo danh sách WORD_EDITS trạng thái pending từ Google Sheets)
-- apply_word_edits (khớp deck_id/card_key, ghi cập nhật vào data/**/*.json giữ nguyên cấu trúc thẻ gốc)
+- apply_word_edits (khớp deck_id/card_key, ghi cập nhật vào data/**/*.json giữ nguyên cấu trúc thẻ gốc, không ghi đè rỗng)
 - mark_edits_applied (báo applied kèm chốt thời gian updated_at về Code.gs)
 - get_git_timestamps (lấy thời điểm sửa mới nhất từ Git + tệp vừa sửa chưa commit)
-- build_decks_index (quét data/**/*.json, sắp xếp tự nhiên và xuất nguyên tử decks_index.js)
+- build_decks_index (quét data/**/*.json, sắp xếp tự nhiên và xuất nguyên tử decks_index.js — KHÔNG nhúng syncUrl để độc lập với web JS)
 """
 
 import argparse
@@ -29,11 +29,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+# Script Python chỉ dùng trực tiếp URL này (độc lập với js01_config_storage.js)
 DEFAULT_SYNC_URL = (
     "https://script.google.com/macros/s/"
-    "AKfycby2SQ_gT1H2tQe7Li2wqxlNyZemzbrb0TczzHDJTs7w2tFi8aY3e3pPQaXRDBkJmJE/exec"
+    "AKfycbz5duFcWVQGckaeLq42-QYRhJvtTegkglskfRAidJamxBbPLgwxz9-INrJ8DUWEyMYS/exec"
 )
-SYNC_URL = os.environ.get("KNOWT_SYNC_URL", DEFAULT_SYNC_URL).strip()
+SYNC_URL = DEFAULT_SYNC_URL.strip()
 SYNC_TOKEN = os.environ.get("KNOWT_SYNC_TOKEN", "").strip()
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -79,6 +80,20 @@ def to_unix_sec(value: Any) -> int:
     return int(num)
 
 
+def _decode_json_response(raw: str, method_name: str) -> Dict[str, Any]:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        preview = re.sub(r"\s+", " ", raw).strip()[:200]
+        raise RuntimeError(
+            f"Phản hồi {method_name} từ Apps Script không phải JSON "
+            f"(kiểm tra quyền 'Bất kỳ ai' của bản triển khai). Nội dung: {preview}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"Phản hồi {method_name} từ Apps Script không phải JSON object")
+    return data
+
+
 def http_get_json(url: str, params: Dict[str, str], timeout: int = 30) -> Dict[str, Any]:
     clean_params = {k: v for k, v in params.items() if v != ""}
     full_url = f"{url}?{urllib.parse.urlencode(clean_params)}"
@@ -87,15 +102,12 @@ def http_get_json(url: str, params: Dict[str, str], timeout: int = 30) -> Dict[s
         method="GET",
         headers={
             "Accept": "application/json",
-            "User-Agent": "KnowtSyncPython/2.0",
+            "User-Agent": "KnowtSyncPython/2.1",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError("Phản hồi GET từ Apps Script không phải JSON object")
-    return data
+    return _decode_json_response(raw, "GET")
 
 
 def http_post_json(url: str, payload: Dict[str, Any], timeout: int = 35) -> Dict[str, Any]:
@@ -110,15 +122,12 @@ def http_post_json(url: str, payload: Dict[str, Any], timeout: int = 35) -> Dict
         headers={
             "Content-Type": "application/json; charset=utf-8",
             "Accept": "application/json",
-            "User-Agent": "KnowtSyncPython/2.0",
+            "User-Agent": "KnowtSyncPython/2.1",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError("Phản hồi POST từ Apps Script không phải JSON object")
-    return data
+    return _decode_json_response(raw, "POST")
 
 
 def fetch_pending_edits(sync_url: str) -> List[Dict[str, Any]]:
@@ -235,6 +244,10 @@ def detect_card_schema(card: Any) -> str:
         return "question_answer"
     if "q" in card or "a" in card:
         return "q_a"
+    if "jp" in card or "vi" in card:
+        return "jp_vi"
+    if "hiragana" in card or "kanji" in card:
+        return "hira_kanji"
     return "unknown"
 
 
@@ -253,6 +266,14 @@ def extract_card_raw_front_back(card: Any, schema: str) -> Tuple[str, str]:
         if back_val is None:
             back_val = card.get("definition", card.get("back", ""))
         return front, "" if back_val is None else str(back_val)
+    if schema == "hira_kanji":
+        hira = "" if card.get("hiragana") is None else str(card.get("hiragana"))
+        kanji = "" if card.get("kanji") is None else str(card.get("kanji"))
+        front = f"{hira}\n{kanji}" if kanji.strip() else hira
+        back_val = card.get("meaning")
+        if back_val is None:
+            back_val = card.get("definition", card.get("back", ""))
+        return front, "" if back_val is None else str(back_val)
     if schema == "front_back":
         return str(card.get("front") or ""), str(card.get("back") or "")
     if schema == "term_def":
@@ -263,6 +284,8 @@ def extract_card_raw_front_back(card: Any, schema: str) -> Tuple[str, str]:
         return str(card.get("question") or ""), str(card.get("answer") or "")
     if schema == "q_a":
         return str(card.get("q") or ""), str(card.get("a") or "")
+    if schema == "jp_vi":
+        return str(card.get("jp") or ""), str(card.get("vi") or "")
     return "", ""
 
 
@@ -291,13 +314,14 @@ def apply_front_back_to_card(
     if not isinstance(card, dict):
         return False
 
-    if schema == "hira_kata_kanji":
+    if schema in ("hira_kata_kanji", "hira_kanji"):
+        hira_field = "hira_kata" if schema == "hira_kata_kanji" else "hiragana"
         if "\n" in new_front:
             hira_part, kanji_part = new_front.split("\n", 1)
-            card["hira_kata"] = hira_part.strip()
+            card[hira_field] = hira_part.strip()
             card["kanji"] = kanji_part.strip()
         else:
-            card["hira_kata"] = new_front
+            card[hira_field] = new_front
             if "kanji" in card:
                 card["kanji"] = ""
         if "meaning" in card:
@@ -316,6 +340,7 @@ def apply_front_back_to_card(
         "word_meaning": ("word", "meaning"),
         "question_answer": ("question", "answer"),
         "q_a": ("q", "a"),
+        "jp_vi": ("jp", "vi"),
     }
     if schema in field_map:
         f_key, b_key = field_map[schema]
@@ -347,14 +372,15 @@ def find_card_index(cards: List[Any], card_key: str) -> Optional[int]:
         if 0 <= parsed_idx < len(cards):
             return parsed_idx
 
-    # 3. Khớp theo nội dung mặt trước (full front hoặc riêng hira_kata)
+    # 3. Khớp theo nội dung mặt trước (full front hoặc riêng hira_kata / hiragana)
     for idx, card in enumerate(cards):
         schema = detect_card_schema(card)
         raw_front, _ = extract_card_raw_front_back(card, schema)
         if normalize_key_text(raw_front) == norm_target:
             return idx
-        if schema == "hira_kata_kanji" and isinstance(card, dict):
-            hira = normalize_key_text(card.get("hira_kata"))
+        if schema in ("hira_kata_kanji", "hira_kanji") and isinstance(card, dict):
+            hira_field = "hira_kata" if schema == "hira_kata_kanji" else "hiragana"
+            hira = normalize_key_text(card.get(hira_field))
             kanji = normalize_key_text(card.get("kanji"))
             if hira and hira == norm_target:
                 return idx
@@ -449,8 +475,13 @@ def apply_word_edits(
             deck_id = str(edit.get("deck_id") or "").strip()
             card_key = str(edit.get("card_key") or "").strip()
             updated_at = to_unix_sec(edit.get("updated_at"))
-            new_front = normalize_text(edit.get("front", ""))
-            new_back = normalize_text(edit.get("back", ""))
+            new_front = normalize_text(edit.get("front"))
+            new_back = normalize_text(edit.get("back"))
+
+            if not new_front and not new_back:
+                print(f"[Bỏ qua] Bản sửa trống cả front và back: {deck_id} | {card_key}")
+                skipped += 1
+                continue
 
             idx = find_card_index(cards, card_key)
             if idx is None:
@@ -467,7 +498,12 @@ def apply_word_edits(
                 skipped += 1
                 continue
 
-            changed = apply_front_back_to_card(card, new_front, new_back, schema)
+            # Nếu Sheet chỉ có 1 vế (front hoặc back), giữ nguyên vế còn lại để không xóa trắng chữ
+            cur_raw_front, cur_raw_back = extract_card_raw_front_back(card, schema)
+            final_front = new_front if new_front else normalize_text(cur_raw_front)
+            final_back = new_back if new_back else normalize_text(cur_raw_back)
+
+            changed = apply_front_back_to_card(card, final_front, final_back, schema)
             if changed:
                 file_changed = True
                 updated_cards += 1
@@ -657,7 +693,6 @@ def build_decks_index(
     payload: Dict[str, Any] = {
         "generatedAt": generated_at,
         "generatedAtIso": iso_time,
-        "syncUrl": SYNC_URL,
         "totalDecks": len(decks_meta),
         "decks": decks_meta,
     }
