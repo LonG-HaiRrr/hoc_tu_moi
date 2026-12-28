@@ -1,10 +1,10 @@
 /*
  * js01_config_storage.js
  * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, giới hạn SRS)
- * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng)
+ * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, lọc URL)
  * - normalize (chuẩn hóa settings, progress đúng 10 trường Code.gs, wordEdits, customDecks)
- * - storage (loadState, saveState, dirtyDecks, backup/export, getEffectiveSyncUrl)
- * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ, chuyển màn hình, modal)
+ * - storage (loadState, saveState, dirtyDecks, backup/export, getEffectiveSyncUrl/Info)
+ * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ, chuyển màn hình, modal, tự hiện URL mặc định)
  */
 (function () {
   "use strict";
@@ -19,11 +19,12 @@
   const ESCAPED_NL_RE = /\\r\\n|\\r|\\n/g;
 
   const CFG = {
-    // Neu file js01 cu cua ban dung khoa khac, thay dung chuoi duoi day
+    // Khóa localStorage giữ nguyên như bản cũ
     STORAGE_KEY: "knowt_web_srs_state_v1",
     BACKUP_SCHEMA: 5,
     CODE_GS_SCHEMA: 1,
-    DEFAULT_SYNC_URL: "https://script.google.com/macros/s/AKfycby2SQ_gT1H2tQe7Li2wqxlNyZemzbrb0TczzHDJTs7w2tFi8aY3e3pPQaXRDBkJmJE/exec",
+    // Bấm nút "Sao chép" ở Apps Script (Ứng dụng web -> URL) rồi dán đè vào đây để tránh nhầm I/l
+    DEFAULT_SYNC_URL: "https://script.google.com/macros/s/AKfycbz5duFcWVQGckaeLq42-QYRhJvtTegkglskfRAidJamxBbPLgwxz9-INrJ8DUWEyMYS/exec",
     SYNC_TOKEN: "",
     SYNC_TIMEOUT_MS: 25000,
     MAX_INTERVAL_DAYS: 365,
@@ -113,6 +114,14 @@
       return t.length > 0 ? t : undefined;
     },
 
+    cleanSyncUrl(raw) {
+      if (typeof raw !== "string") return "";
+      return raw
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .replace(/\s+/g, "")
+        .replace(/^["']+|["']+$/g, "");
+    },
+
     normalizePath(rawPath) {
       return String(rawPath || "")
         .trim()
@@ -183,10 +192,10 @@
       dirtyDecks: {},
       customDecks: [],
       settings: createDefaultSettings(),
-      lastSyncAt: 0, // Unix giay
+      lastSyncAt: 0, // Unix giây
       lastSyncStatus: "idle",
       lastSyncError: "",
-      updatedAt: 0, // Unix giay
+      updatedAt: 0, // Unix giây
     };
   }
 
@@ -248,7 +257,7 @@
       ? src.ttsEngine
       : "auto";
 
-    base.syncUrl = typeof src.syncUrl === "string" ? src.syncUrl.trim() : "";
+    base.syncUrl = utils.cleanSyncUrl(src.syncUrl);
     base.syncToken =
       typeof src.syncToken === "string" ? src.syncToken.trim() : "";
     base.autoSync =
@@ -290,7 +299,7 @@
     return base;
   }
 
-  // Khop 100% schema 10 truong cua Code.gs (thoi gian Unix giay, interval 4 chu so thap phan)
+  // Khớp 100% schema 10 trường của Code.gs (thời gian Unix giây, interval 4 chữ số thập phân)
   function normalizeCardEntry(raw) {
     if (!raw || typeof raw !== "object") return null;
 
@@ -344,7 +353,7 @@
       raw.isHard === true ||
       raw.isHard === 1;
 
-    // Khoa cung: tu co bang chung da tung hoc KHONG BAO GIO ve lai Lv0
+    // Khóa cứng: từ có bằng chứng đã từng học KHÔNG BAO GIỜ về lại Lv0
     const hasStudiedEvidence =
       lv >= 1 ||
       raw.everStudied === true ||
@@ -415,7 +424,6 @@
 
   function isDeckMapObject(obj) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
-    // Card entry luon co it nhat 1 trong cac key nay
     return (
       "lv" in obj ||
       "due" in obj ||
@@ -427,7 +435,7 @@
     );
   }
 
-  // Ho tro ca progress long { [deckId]: { [cardKey]: entry } } (Code.gs) lan phang "deckId::cardKey" (cu)
+  // Hỗ trợ cả progress lồng { [deckId]: { [cardKey]: entry } } (Code.gs) lẫn phẳng "deckId::cardKey" (cũ)
   function normalizeProgressMap(raw) {
     const out = {};
     if (!raw || typeof raw !== "object") return out;
@@ -447,7 +455,6 @@
       if (!val || typeof val !== "object" || Array.isArray(val)) return;
 
       if (isDeckMapObject(val)) {
-        // Dinh dang phang cu: "deckId::cardKey" hoac "deckId||cardKey"
         const sepIdx = k.indexOf("::") >= 0 ? k.indexOf("::") : k.indexOf("||");
         if (sepIdx > 0) {
           addEntry(k.slice(0, sepIdx), k.slice(sepIdx + 2), val);
@@ -455,7 +462,6 @@
         return;
       }
 
-      // Dinh dang Code.gs: val la { [cardKey]: entry } hoac { cards: { [cardKey]: entry } }
       const cardsObj =
         val.cards && typeof val.cards === "object" && !Array.isArray(val.cards)
           ? val.cards
@@ -468,7 +474,7 @@
     return out;
   }
 
-  // Khong bao gio ep front/back thieu thanh "" de tranh xoa trang chu & mat am TTS
+  // Không bao giờ ép front/back thiếu thành "" để tránh xóa trắng chữ & mất âm TTS
   function normalizeWordEditRecord(raw, fallbackKey) {
     if (!raw || typeof raw !== "object") return null;
 
@@ -541,7 +547,9 @@
       groupPath: utils.normalizePath(raw.groupPath || raw.folder || ""),
       source: utils.cleanOptionalText(raw.source) || "import",
       updatedAt: utils.toUnixSec(raw.updatedAt) || utils.nowSec(),
-      cards: raw.cards.filter((c) => c && typeof c === "object" || Array.isArray(c)),
+      cards: raw.cards.filter(
+        (c) => (c && typeof c === "object") || Array.isArray(c)
+      ),
     };
   }
 
@@ -583,7 +591,7 @@
     return base;
   }
 
-  // Dong nhat thuat toan merge voi mergeCardEntry_ trong Code.gs + chan Lv0 ghi de tu da hoc
+  // Đồng nhất thuật toán merge với mergeCardEntry_ trong Code.gs + chặn Lv0 ghi đè từ đã học
   function mergeCardEntry(existing, incoming) {
     const cur = existing ? normalizeCardEntry(existing) : null;
     const inc = incoming ? normalizeCardEntry(incoming) : null;
@@ -688,7 +696,7 @@
       window.localStorage.setItem(CFG.STORAGE_KEY, JSON.stringify(normalized));
       return true;
     } catch (err) {
-      console.error("[Storage] Khong luu duoc localStorage:", err);
+      console.error("[Storage] Không lưu được localStorage:", err);
       ui.toast(
         "Không lưu được bộ nhớ trình duyệt (có thể đầy dung lượng).",
         "error"
@@ -753,18 +761,20 @@
     };
   }
 
-  function getEffectiveSyncUrl() {
+  function getEffectiveSyncUrlInfo() {
     const st = getState();
-    const fromSettings =
-      st.settings && typeof st.settings.syncUrl === "string"
-        ? st.settings.syncUrl.trim()
-        : "";
-    if (fromSettings) return fromSettings;
+    const fromSettings = utils.cleanSyncUrl(st.settings && st.settings.syncUrl);
+    if (fromSettings) return { url: fromSettings, source: "settings" };
+
     const idxObj = window.DECK_INDEX || window.DECKS_INDEX;
-    const fromIndex =
-      idxObj && typeof idxObj.syncUrl === "string" ? idxObj.syncUrl.trim() : "";
-    if (fromIndex) return fromIndex;
-    return String(CFG.DEFAULT_SYNC_URL || "").trim();
+    const fromIndex = utils.cleanSyncUrl(idxObj && idxObj.syncUrl);
+    if (fromIndex) return { url: fromIndex, source: "decks_index" };
+
+    return { url: utils.cleanSyncUrl(CFG.DEFAULT_SYNC_URL), source: "default" };
+  }
+
+  function getEffectiveSyncUrl() {
+    return getEffectiveSyncUrlInfo().url;
   }
 
   function getEffectiveSyncToken() {
@@ -785,12 +795,24 @@
     clearDirtyDecks,
     resetLocalProgress,
     exportBackupObject,
+    getEffectiveSyncUrlInfo,
     getEffectiveSyncUrl,
     getEffectiveSyncToken,
     mergeStateInto,
   };
 
   let _toastTimer = null;
+
+  function fillEmptySettingsUrl() {
+    setTimeout(() => {
+      const urlInput = document.getElementById("set-sync-url");
+      if (!urlInput) return;
+      if (!utils.cleanSyncUrl(urlInput.value)) {
+        const eff = getEffectiveSyncUrl();
+        if (eff) urlInput.value = eff;
+      }
+    }, 0);
+  }
 
   const ui = {
     escapeHtml(str) {
@@ -863,11 +885,16 @@
       window.scrollTo(0, 0);
     },
 
+    fillEmptySettingsUrl,
+
     openModal(modalId) {
       const el = document.getElementById(modalId);
       if (!el) return false;
       el.classList.remove("hidden");
       document.body.classList.add("modal-open");
+      if (modalId === "settings-modal") {
+        fillEmptySettingsUrl();
+      }
       return true;
     },
 
@@ -897,6 +924,29 @@
     },
   };
 
+  function bindSettingsUrlObserver() {
+    const modal = document.getElementById("settings-modal");
+    if (!modal || modal.dataset.syncUrlObserved === "1") return;
+    modal.dataset.syncUrlObserved = "1";
+    let wasOpen = !modal.classList.contains("hidden");
+    if (wasOpen) fillEmptySettingsUrl();
+
+    const obs = new MutationObserver(() => {
+      const isOpen = !modal.classList.contains("hidden");
+      if (isOpen && !wasOpen) {
+        fillEmptySettingsUrl();
+      }
+      wasOpen = isOpen;
+    });
+    obs.observe(modal, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindSettingsUrlObserver);
+  } else {
+    bindSettingsUrlObserver();
+  }
+
   App.CFG = CFG;
   App.utils = utils;
   App.defaults = { createDefaultSettings, createDefaultState };
@@ -915,6 +965,6 @@
   App.storage = storage;
   App.ui = ui;
 
-  // Tuong thich nguoc
+  // Tương thích ngược
   window.S = storage;
 })();

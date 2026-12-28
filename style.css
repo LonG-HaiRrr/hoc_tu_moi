@@ -161,15 +161,17 @@ textarea:focus-visible {
 }
 
 .brand-logo {
-  width: 38px;
-  height: 38px;
+  display: block;
+  width: auto;
+  height: auto;
+  max-height: 44px;
+  max-width: 180px;
+  object-fit: contain;
   border-radius: 9999px;
-  object-fit: cover;
-  background: #1c1c1e;
-  border: 1px solid #34343d;
   flex-shrink: 0;
   transition: transform 0.16s ease;
 }
+
 
 .brand:hover .brand-logo {
   transform: scale(1.05);

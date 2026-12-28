@@ -6,12 +6,11 @@
   <meta name="theme-color" content="#000000" />
   <meta name="referrer" content="no-referrer" />
   <title>Listen &amp; Learn — Ôn từ vựng SRS</title>
-  <link rel="icon" type="image/png" href="logo_trangchu.png" />
-  <link rel="apple-touch-icon" href="logo_trangchu.png" />
+  <link rel="icon" id="app-favicon" type="image/png" href="logo.png" />
+  <link rel="apple-touch-icon" id="app-touch-icon" href="logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&display=swap" />
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&display=swap" /> <link rel="stylesheet" href="style.css?v=8" />
 </head>
 <body>
   <div id="app-shell">
@@ -709,6 +708,56 @@
           e.stopPropagation();
         }
       }, true);
+          // Giu dung ty le favicon 1:1 (uu tien logo.png, fallback sang logo_trangchu.png khong bi keo meo)
+    (function () {
+      const iconLink = document.getElementById("app-favicon");
+      const touchLink = document.getElementById("app-touch-icon");
+      if (!iconLink) return;
+
+      function toSquareDataUrl(img) {
+        try {
+          const w = img.naturalWidth;
+          const h = img.naturalHeight;
+          if (!w || !h) return null;
+          const size = 128;
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+          const scale = Math.min(size / w, size / h);
+          const dw = w * scale;
+          const dh = h * scale;
+          ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+          return canvas.toDataURL("image/png");
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function tryLoad(src, onFail) {
+        const img = new Image();
+        img.onload = function () {
+          if (touchLink) touchLink.setAttribute("href", src);
+          const w = img.naturalWidth;
+          const h = img.naturalHeight;
+          if (w && h && w === h) {
+            iconLink.setAttribute("href", src);
+            return;
+          }
+          const sq = toSquareDataUrl(img);
+          iconLink.setAttribute("href", sq || src);
+        };
+        img.onerror = function () {
+          if (onFail) onFail();
+        };
+        img.src = src;
+      }
+
+      tryLoad("logo.png", function () {
+        tryLoad("logo_trangchu.png");
+      });
+    })();
+
     })();
   </script>
 </body>
