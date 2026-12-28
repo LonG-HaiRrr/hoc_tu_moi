@@ -10,7 +10,8 @@
   <link rel="apple-touch-icon" id="app-touch-icon" href="logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&display=swap" /> <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&display=swap" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <div id="app-shell">
@@ -160,9 +161,8 @@
       </main>
     </section>
 
-    <!-- ==================== MAN 3: QUIZ LAM BAI (DUNG LAYOUT BAN CU) ==================== -->
+    <!-- ==================== MAN 3: QUIZ LAM BAI ==================== -->
     <section id="screen-quiz" class="screen collapse-meanings hidden">
-      <!-- Top bar kieu cu: nut X tron | thanh tien do ngang | so the + Sua + Cai dat -->
       <header class="quiz-topbar">
         <button id="btn-quiz-back" type="button" class="quiz-top-icon-btn" title="Thoát (Esc)" aria-label="Thoát">✕</button>
 
@@ -179,7 +179,6 @@
 
       <main class="container quiz-container">
         <div id="quiz-play-area" class="quiz-play-area">
-          <!-- Banner ket qua noi phia tren, khong day vo card ben duoi -->
           <aside id="quiz-result-banner" class="quiz-result-banner hidden" aria-live="polite">
             <div class="banner-main">
               <div id="quiz-banner-status" class="banner-status">Chính xác!</div>
@@ -192,7 +191,6 @@
             </div>
           </aside>
 
-          <!-- MOT KHUNG CARD THONG NHAT: header ten bai + Lv0 + loa SVG | cau hoi | Select the matching definition | luoi 2x2 -->
           <section class="quiz-card">
             <div class="quiz-card-header">
               <div class="quiz-card-badges">
@@ -201,7 +199,6 @@
                 <span id="quiz-cross-badge" class="badge badge-cross hidden"></span>
               </div>
 
-              <!-- Giu nguyen nut phat SVG tron xanh cu -->
               <button id="btn-quiz-speak" type="button" class="quiz-speak-btn" title="Nghe phát âm (phím R)" aria-label="Nghe phát âm">
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -225,7 +222,6 @@
           </section>
         </div>
 
-        <!-- Man tong ket cuoi phien -->
         <section id="quiz-summary" class="panel quiz-summary hidden">
           <h2 id="quiz-sum-title" class="sum-title">Hoàn thành phiên ôn</h2>
           <div class="sum-kpi-grid">
@@ -252,7 +248,6 @@
         </section>
       </main>
 
-      <!-- Lop phong to khi an giu -->
       <div id="quiz-zoom-overlay" class="zoom-overlay hidden" aria-hidden="true">
         <div class="zoom-card">
           <div id="quiz-zoom-main" class="zoom-main"></div>
@@ -294,7 +289,7 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: CAI DAT (XEP GIONG BAN CU) ==================== -->
+  <!-- ==================== MODAL: CAI DAT ==================== -->
   <div id="settings-modal" class="modal modal-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-backdrop"></div>
     <div class="modal-dialog modal-settings">
@@ -304,7 +299,6 @@
       </div>
       <div class="modal-body settings-body">
 
-        <!-- Nhom 1: Dong bo Google Sheets (dua len dau giong anh cu) -->
         <h3 class="settings-section-heading">Đồng bộ đám mây (Google Sheets)</h3>
         <div class="settings-group group-sync">
           <label class="field">
@@ -332,7 +326,6 @@
           <button id="btn-reset-progress" type="button" class="btn btn-sm btn-danger-ghost w-full">Xóa tiến độ trình duyệt</button>
         </div>
 
-        <!-- Nhom 2: Che do hoc & Hien thi -->
         <h3 class="settings-section-heading">Chế độ học &amp; Hiển thị</h3>
         <div class="settings-group-stack">
           <div class="setting-card card-blue">
@@ -393,7 +386,6 @@
           </div>
         </div>
 
-        <!-- Nhom 3: Am thanh & Giong doc -->
         <h3 class="settings-section-heading">Âm thanh &amp; Giọng đọc TTS</h3>
         <div class="settings-group group-tts">
           <div class="settings-grid-2">
@@ -417,7 +409,6 @@
           <button id="btn-test-tts" type="button" class="btn btn-sm btn-audio-test">Nghe thử giọng Nhật</button>
         </div>
 
-        <!-- Nhom 4: Co chu -->
         <h3 class="settings-section-heading">Chữ &amp; Cỡ hiển thị</h3>
         <div class="settings-group group-font">
           <div class="settings-grid-2">
@@ -448,52 +439,101 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: NHAP BAI MOI ==================== -->
+  <!-- ==================== MODAL: NHAP DU LIEU ==================== -->
   <div id="import-modal" class="modal modal-import hidden" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
     <div class="modal-backdrop"></div>
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-import-dialog">
       <div class="modal-header">
         <div class="modal-title-wrap">
-          <h2 id="import-modal-title">Nhập bài học mới</h2>
-          <span class="modal-meta">Dán từ Knowt, Quizlet hoặc chọn file .json / .txt</span>
+          <h2 id="import-modal-title">Nhập dữ liệu</h2>
+          <span class="modal-meta import-subtitle">Chép và dán từ Knowt, Quizlet... hoặc chọn 1 file</span>
         </div>
         <button id="btn-close-import" type="button" class="btn-modal-close" aria-label="Đóng">×</button>
       </div>
-      <div class="modal-body">
-        <div class="settings-grid-2">
-          <label class="field">
-            <span class="field-label">Tên bài học</span>
-            <input id="import-deck-name" class="input" type="text" placeholder="Ví dụ: Minna bài 34" />
-          </label>
-          <label class="field">
-            <span class="field-label">Thư mục lưu</span>
-            <input id="import-folder" class="input" type="text" value="Tự nhập" placeholder="nihongo / Tự nhập" />
-          </label>
+
+      <div class="modal-body import-body">
+        <div class="import-inner">
+          <div class="import-file-bar">
+            <button id="btn-import-pick-file" type="button" class="btn btn-sm import-btn-file">Chọn file...</button>
+            <input id="import-file-input" type="file" accept=".json,.txt,.csv,.tsv,application/json,text/plain" class="hidden" />
+            <span id="import-file-label" class="import-file-label">Chưa chọn file (.json, .txt, .csv, .tsv)</span>
+            <button id="btn-import-clear-file" type="button" class="import-file-clear hidden" aria-label="Bỏ chọn file" title="Bỏ chọn file">×</button>
+          </div>
+
+          <textarea
+            id="import-textarea"
+            class="textarea import-textarea"
+            rows="7"
+            placeholder="Từ 1&#9;Định nghĩa 1&#10;Từ 2&#9;Định nghĩa 2&#10;&#10;Hoặc Quizlet: Từ 1++Định nghĩa 1**Từ 2++Định nghĩa 2"
+            aria-label="Nội dung dữ liệu cần nhập"
+          ></textarea>
+
+          <div class="import-delim-grid">
+            <div class="import-delim-group" role="radiogroup" aria-labelledby="imp-term-sep-title">
+              <div id="imp-term-sep-title" class="import-delim-title">Giữa từ và định nghĩa</div>
+              <label class="import-radio-row">
+                <input type="radio" name="import-term-sep" value="tab" checked />
+                <span>Tab</span>
+              </label>
+              <label class="import-radio-row">
+                <input type="radio" name="import-term-sep" value="comma" />
+                <span>Phẩy (,)</span>
+              </label>
+              <label class="import-radio-row">
+                <input type="radio" name="import-term-sep" value="quizlet_plus" />
+                <span>Quizlet (++)</span>
+              </label>
+              <label class="import-radio-row import-radio-custom">
+                <input type="radio" name="import-term-sep" value="custom" />
+                <input id="import-term-custom" class="input import-custom-input" type="text" placeholder="Khác" autocomplete="off" aria-label="Ký tự ngăn cách giữa từ và định nghĩa" />
+              </label>
+            </div>
+
+            <div class="import-delim-group" role="radiogroup" aria-labelledby="imp-card-sep-title">
+              <div id="imp-card-sep-title" class="import-delim-title">Giữa các thẻ</div>
+              <label class="import-radio-row">
+                <input type="radio" name="import-card-sep" value="newline" checked />
+                <span>Dòng mới</span>
+              </label>
+              <label class="import-radio-row">
+                <input type="radio" name="import-card-sep" value="semicolon" />
+                <span>Chấm phẩy (;)</span>
+              </label>
+              <label class="import-radio-row">
+                <input type="radio" name="import-card-sep" value="quizlet_star" />
+                <span>Quizlet (**)</span>
+              </label>
+              <label class="import-radio-row import-radio-custom">
+                <input type="radio" name="import-card-sep" value="custom" />
+                <input id="import-card-custom" class="input import-custom-input" type="text" placeholder="Khác" autocomplete="off" aria-label="Ký tự ngăn cách giữa các thẻ" />
+              </label>
+            </div>
+          </div>
+
+          <section class="import-preview-section" aria-label="Xem trước danh sách thẻ">
+            <div class="import-preview-head">
+              <strong class="import-preview-title">Xem trước</strong>
+              <span id="import-preview-count" class="import-preview-count">0 thẻ</span>
+            </div>
+            <div id="import-preview" class="import-preview-box">
+              <div class="import-preview-empty">Không có nội dung để xem trước</div>
+            </div>
+          </section>
         </div>
-        <div class="settings-grid-2">
-          <label class="field">
-            <span class="field-label">Định dạng dữ liệu</span>
-            <select id="import-format" class="select">
-              <option value="auto">Tự nhận diện</option>
-              <option value="quizlet">Quizlet (++ và **)</option>
-              <option value="knowt">Knowt (Tab / xuống dòng / :: / |)</option>
-              <option value="json">JSON mảng thẻ</option>
-            </select>
-          </label>
-          <label class="field">
-            <span class="field-label">Hoặc chọn file (.txt / .json)</span>
-            <input id="import-file" class="input input-file" type="file" accept=".txt,.json,.csv,.tsv" />
-          </label>
-        </div>
-        <label class="field">
-          <span class="field-label">Nội dung dán vào</span>
-          <textarea id="import-textarea" class="textarea import-textarea" rows="8" placeholder="Quizlet: こんにちは++xin chào**ありがとう++cảm ơn&#10;Knowt: こんにちは[Tab]xin chào"></textarea>
-        </label>
-        <div id="import-preview" class="import-preview">Chưa có dữ liệu.</div>
       </div>
-      <div class="modal-footer">
-        <button id="btn-import-cancel" type="button" class="btn btn-ghost">Hủy</button>
-        <button id="btn-import-submit" type="button" class="btn btn-indigo">Tạo bài học</button>
+
+      <div class="modal-footer import-footer">
+        <div class="import-footer-left">
+          <div class="import-file-wrap">
+            <input id="import-deck-name" class="input import-name-input" type="text" value="bai_moi" placeholder="bai_moi" autocomplete="off" aria-label="Tên file JSON" />
+            <span class="import-file-ext">.json</span>
+          </div>
+        </div>
+        <div class="import-footer-right">
+          <button id="btn-import-trial" type="button" class="btn import-btn-trial">Học thử</button>
+          <button id="btn-import-cancel" type="button" class="btn import-btn-cancel">Hủy</button>
+          <button id="btn-import-submit" type="button" class="btn import-btn-save">Lưu file</button>
+        </div>
       </div>
     </div>
   </div>
@@ -506,259 +546,6 @@
   <script src="js04_audio_edit.js"></script>
   <script src="js05_lobby_progress.js"></script>
   <script src="js06_quiz.js"></script>
-  <script src="js07_settings_import_init.js"></script>
-
-  <!-- Cau noi giao dien (nut Cai dat trong Quiz, tach dong phu + nut ... + an giu phong to + A/B/C/D) -->
-  <script>
-    (function () {
-      const quizScreen = document.getElementById("screen-quiz");
-      const btnQuizSettings = document.getElementById("btn-quiz-settings");
-      const btnOpenSettings = document.getElementById("btn-open-settings");
-      const collapseCheck = document.getElementById("ui-collapse-notes");
-      const optionsBox = document.getElementById("quiz-options");
-      const STORAGE_KEY = "ll_ui_collapse_notes";
-
-      // 1) Nut Cai dat ngay trong man Quiz
-      if (btnQuizSettings) {
-        btnQuizSettings.addEventListener("click", function () {
-          if (btnOpenSettings) {
-            btnOpenSettings.click();
-          } else {
-            const modal = document.getElementById("settings-modal");
-            if (modal) {
-              modal.classList.remove("hidden");
-              document.body.classList.add("modal-open");
-            }
-          }
-        });
-      }
-
-      // 2) Bat/tat thu nho dong phu (2+) luu localStorage rieng
-      function applyCollapsePref(isOn) {
-        if (quizScreen) quizScreen.classList.toggle("collapse-meanings", isOn);
-        if (collapseCheck) collapseCheck.checked = isOn;
-      }
-      let initialCollapse = true;
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved === "0") initialCollapse = false;
-      } catch (_) {}
-      applyCollapsePref(initialCollapse);
-
-      if (collapseCheck) {
-        collapseCheck.addEventListener("change", function () {
-          const isOn = !!collapseCheck.checked;
-          applyCollapsePref(isOn);
-          try {
-            localStorage.setItem(STORAGE_KEY, isOn ? "1" : "0");
-          } catch (_) {}
-        });
-      }
-
-      if (!optionsBox) return;
-
-      // 3) Chuyen 1-4 sang A-D (khong ghi de neu JS doi sang dau dung/sai), tach dong 1 / dong 2+ va them nut ...
-      const KEY_MAP = { "1": "A", "2": "B", "3": "C", "4": "D" };
-      let isEnhancing = false;
-
-      function extractSplitLines(el) {
-        const clone = el.cloneNode(true);
-        clone.querySelectorAll("br").forEach(function (br) {
-          br.replaceWith(document.createTextNode("\n"));
-        });
-        const raw = (clone.textContent || "").replace(/\r\n?/g, "\n");
-        const idx = raw.indexOf("\n");
-        if (idx === -1) return null;
-        const line1 = raw.slice(0, idx).trim();
-        const rest = raw.slice(idx + 1).replace(/^\n+/, "").trim();
-        if (!line1 || !rest) return null;
-        return { line1: line1, rest: rest };
-      }
-
-      function appendNoteBadge(container) {
-        if (!container || container.querySelector(".option-note-badge")) return;
-        const badge = document.createElement("span");
-        badge.className = "option-note-badge";
-        badge.setAttribute("aria-hidden", "true");
-        badge.textContent = "•••";
-        container.appendChild(badge);
-      }
-
-      function enhanceOption(btn) {
-        if (!btn) return;
-
-        // Nhan A/B/C/D
-        const keyEl = btn.querySelector(".quiz-opt-key");
-        if (keyEl) {
-          const rawKey = (keyEl.textContent || "").trim();
-          if (KEY_MAP[rawKey]) keyEl.textContent = KEY_MAP[rawKey];
-        }
-
-        if (btn.dataset.noteEnhanced === "1") return;
-
-        const bodyEl = btn.querySelector(".quiz-opt-body");
-        const mainEl = btn.querySelector(".quiz-opt-main");
-        const subEl = btn.querySelector(".quiz-opt-sub");
-        if (!mainEl || !bodyEl) return;
-        if (!(mainEl.textContent || "").trim() && !(subEl && (subEl.textContent || "").trim())) return;
-
-        const hasSub = !!(subEl && (subEl.textContent || "").trim());
-        const split = !hasSub ? extractSplitLines(mainEl) : null;
-
-        if (hasSub) {
-          btn.classList.add("has-note");
-          if (!bodyEl.querySelector(".opt-head-row")) {
-            const headRow = document.createElement("div");
-            headRow.className = "opt-head-row";
-            bodyEl.insertBefore(headRow, mainEl);
-            headRow.appendChild(mainEl);
-            appendNoteBadge(headRow);
-          }
-          subEl.classList.add("opt-line-note");
-          btn.dataset.noteEnhanced = "1";
-        } else if (split) {
-          btn.classList.add("has-note");
-          mainEl.textContent = "";
-
-          const headRow = document.createElement("div");
-          headRow.className = "opt-head-row";
-          const line1El = document.createElement("span");
-          line1El.className = "opt-line-1";
-          line1El.textContent = split.line1;
-          headRow.appendChild(line1El);
-          appendNoteBadge(headRow);
-
-          const noteEl = document.createElement("span");
-          noteEl.className = "opt-line-note";
-          noteEl.textContent = split.rest;
-
-          mainEl.appendChild(headRow);
-          mainEl.appendChild(noteEl);
-          btn.dataset.noteEnhanced = "1";
-        } else {
-          btn.dataset.noteEnhanced = "1";
-        }
-      }
-
-      function enhanceAllOptions() {
-        if (isEnhancing) return;
-        isEnhancing = true;
-        try {
-          optionsBox.querySelectorAll(".quiz-opt").forEach(enhanceOption);
-        } finally {
-          isEnhancing = false;
-        }
-      }
-
-      const observer = new MutationObserver(enhanceAllOptions);
-      observer.observe(optionsBox, { childList: true, subtree: true });
-      enhanceAllOptions();
-
-      // 4) An giu 360ms tren dap an co dong phu de phong to / thu nho (khong bam nham dap an)
-      let holdTimer = null;
-      let holdBtn = null;
-      let startX = 0;
-      let startY = 0;
-      let suppressClickUntil = 0;
-
-      function cancelHold() {
-        if (holdTimer) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
-        }
-        if (holdBtn) {
-          holdBtn.classList.remove("holding");
-          holdBtn = null;
-        }
-      }
-
-      optionsBox.addEventListener("pointerdown", function (e) {
-        if (e.pointerType === "mouse" && e.button !== 0) return;
-        const btn = e.target.closest(".quiz-opt.has-note");
-        if (!btn) return;
-        cancelHold();
-        holdBtn = btn;
-        startX = e.clientX;
-        startY = e.clientY;
-        btn.classList.add("holding");
-
-        holdTimer = setTimeout(function () {
-          btn.classList.remove("holding");
-          btn.classList.toggle("note-expanded");
-          suppressClickUntil = Date.now() + 450;
-          holdTimer = null;
-          holdBtn = null;
-        }, 360);
-      });
-
-      optionsBox.addEventListener("pointermove", function (e) {
-        if (!holdBtn) return;
-        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
-          cancelHold();
-        }
-      });
-
-      optionsBox.addEventListener("pointerup", cancelHold);
-      optionsBox.addEventListener("pointercancel", cancelHold);
-      optionsBox.addEventListener("pointerleave", cancelHold);
-
-      optionsBox.addEventListener("click", function (e) {
-        if (Date.now() < suppressClickUntil) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }, true);
-          // Giu dung ty le favicon 1:1 (uu tien logo.png, fallback sang logo_trangchu.png khong bi keo meo)
-    (function () {
-      const iconLink = document.getElementById("app-favicon");
-      const touchLink = document.getElementById("app-touch-icon");
-      if (!iconLink) return;
-
-      function toSquareDataUrl(img) {
-        try {
-          const w = img.naturalWidth;
-          const h = img.naturalHeight;
-          if (!w || !h) return null;
-          const size = 128;
-          const canvas = document.createElement("canvas");
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext("2d");
-          const scale = Math.min(size / w, size / h);
-          const dw = w * scale;
-          const dh = h * scale;
-          ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
-          return canvas.toDataURL("image/png");
-        } catch (_) {
-          return null;
-        }
-      }
-
-      function tryLoad(src, onFail) {
-        const img = new Image();
-        img.onload = function () {
-          if (touchLink) touchLink.setAttribute("href", src);
-          const w = img.naturalWidth;
-          const h = img.naturalHeight;
-          if (w && h && w === h) {
-            iconLink.setAttribute("href", src);
-            return;
-          }
-          const sq = toSquareDataUrl(img);
-          iconLink.setAttribute("href", sq || src);
-        };
-        img.onerror = function () {
-          if (onFail) onFail();
-        };
-        img.src = src;
-      }
-
-      tryLoad("logo.png", function () {
-        tryLoad("logo_trangchu.png");
-      });
-    })();
-
-    })();
-  </script>
+  <script src="js07_settings_import_init.js?v=10"></script>
 </body>
 </html>

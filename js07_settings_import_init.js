@@ -1,8 +1,9 @@
 /*
  * js07_settings_import_init.js
  * - Khoi dong toan bo ung dung & tu dong dong bo an toan (startup / online / visibilitychange)
- * - Dieu khien #settings-modal (che do hoi, SRS/Quiz, TTS, 4 thanh co chu, Google Sheets, backup/reset)
- * - Dieu khien #import-modal (ho tro Quizlet ++/**, Knowt Tab/newline, JSON da schema & doc file)
+ * - Giu dung ty le favicon 1:1 (logo.png -> fallback logo_trangchu.png)
+ * - Dieu khien #settings-modal (che do hoi, thu nho dong phu 2+, SRS/Quiz, TTS, 4 thanh co chu, Google Sheets, backup/reset)
+ * - Dieu khien #import-modal (chon 1 file .json/.txt/.csv/.tsv + keo-tha, radio phan cach tu/the + o Khac, tu nhan dien Quizlet/Tab/CSV/JSON, xem truoc truc tiep, Hoc thu khong luu, Luu file + tai .json)
  * - Phim tat Escape dong modal tren cung
  */
 (function () {
@@ -12,7 +13,159 @@
   const utils = App.utils;
   const ui = App.ui;
 
-  /* ==================== PHAN TICH DU LIEU NHAP BAI MOI ==================== */
+  const COLLAPSE_NOTES_KEY = "ll_ui_collapse_notes";
+  const PREVIEW_LIMIT = 50;
+  const TRIAL_PREFIX = "__trial__/";
+  const DEFAULT_FILE_LABEL = "Chưa chọn file (.json, .txt, .csv, .tsv)";
+
+  const _trialProgress = new Map();
+  const importState = {
+    userPickedDelimiter: false,
+  };
+
+  /* ==================== TUY CHON GIAO DIEN & FAVICON ==================== */
+
+  function readCollapseNotesPref() {
+    try {
+      return window.localStorage.getItem(COLLAPSE_NOTES_KEY) !== "0";
+    } catch (_err) {
+      return true;
+    }
+  }
+
+  function applyCollapseNotesPref(isOn) {
+    const quizScreen = document.getElementById("screen-quiz");
+    const chk = document.getElementById("ui-collapse-notes");
+    if (quizScreen) quizScreen.classList.toggle("collapse-meanings", Boolean(isOn));
+    if (chk) chk.checked = Boolean(isOn);
+  }
+
+  function initSquareFavicon() {
+    const iconLink = document.getElementById("app-favicon");
+    const touchLink = document.getElementById("app-touch-icon");
+    if (!iconLink) return;
+
+    function toSquareDataUrl(img) {
+      try {
+        const w = img.naturalWidth;
+        const h = img.naturalHeight;
+        if (!w || !h) return null;
+        const size = 128;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        const scale = Math.min(size / w, size / h);
+        const dw = w * scale;
+        const dh = h * scale;
+        ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+        return canvas.toDataURL("image/png");
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    function tryLoad(src, onFail) {
+      const img = new Image();
+      img.onload = function () {
+        if (touchLink) touchLink.setAttribute("href", src);
+        const w = img.naturalWidth;
+        const h = img.naturalHeight;
+        if (w && h && w === h) {
+          iconLink.setAttribute("href", src);
+          return;
+        }
+        const sq = toSquareDataUrl(img);
+        iconLink.setAttribute("href", sq || src);
+      };
+      img.onerror = function () {
+        if (onFail) onFail();
+      };
+      img.src = src;
+    }
+
+    tryLoad("logo.png", function () {
+      tryLoad((App.CFG && App.CFG.LOGO_PATH) || "logo_trangchu.png");
+    });
+  }
+
+  /* ==================== CACH LY DU LIEU KHI "HOC THU" ==================== */
+
+  function installTrialProgressGuard() {
+    if (!App.data || App.data._trialGuardInstalled) return;
+    App.data._trialGuardInstalled = true;
+
+    const origGet = App.data.getCardProgress;
+    const origSet = App.data.setCardProgress;
+    const origSaveEdit = App.data.applyAndSaveEdit;
+    const origRevertEdit = App.data.revertEdit;
+
+    App.data.getCardProgress = function (deckId, cardOrKey) {
+      if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
+        const key = typeof cardOrKey === "string" ? cardOrKey : cardOrKey.key;
+        const map = _trialProgress.get(deckId);
+        if (!map || !map[key]) return App.srs.emptyEntry();
+        return App.srs.safeEntry(map[key]);
+      }
+      return origGet.call(this, deckId, cardOrKey);
+    };
+
+    App.data.setCardProgress = function (deckId, cardOrKey, entry) {
+      if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
+        const key = typeof cardOrKey === "string" ? cardOrKey : cardOrKey.key;
+        let map = _trialProgress.get(deckId);
+        if (!map) {
+          map = {};
+          _trialProgress.set(deckId, map);
+        }
+        const clean = App.normalize.normalizeCardEntry(entry) || App.srs.emptyEntry();
+        map[key] = clean;
+        return clean;
+      }
+      return origSet.apply(this, arguments);
+    };
+
+    App.data.applyAndSaveEdit = function (deckId, card, newFront, newBack) {
+      if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
+        const f = utils.normalizeText(newFront);
+        const b = utils.normalizeText(newBack);
+        if (!f || !b) {
+          throw new Error("Cả mặt trước và mặt sau đều không được để trống.");
+        }
+        const lines = f
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean);
+        card.front = f;
+        card.back = b;
+        card.displayMain = lines[0] || f;
+        card.displaySub = lines.slice(1).join(" • ");
+        card.speechText = card.displayMain || f;
+        card.isEdited = true;
+        return Promise.resolve({ rec: null, synced: false, trial: true });
+      }
+      return origSaveEdit.apply(this, arguments);
+    };
+
+    App.data.revertEdit = function (deckId, card) {
+      if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
+        const lines = card.origFront
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean);
+        card.front = card.origFront;
+        card.back = card.origBack;
+        card.displayMain = lines[0] || card.origFront;
+        card.displaySub = lines.slice(1).join(" • ");
+        card.speechText = card.displayMain || card.origFront;
+        card.isEdited = false;
+        return Promise.resolve({ synced: false, trial: true });
+      }
+      return origRevertEdit.apply(this, arguments);
+    };
+  }
+
+  /* ==================== PHAN TICH DU LIEU NHAP ==================== */
 
   function parseJsonDeckCards(rawText) {
     const parsed = JSON.parse(rawText);
@@ -48,7 +201,11 @@
         const hira = utils.normalizeText(item.hira_kata || "");
         f = extraKanji ? (hira ? hira + "\n" + extraKanji : extraKanji) : hira;
         b = utils.normalizeText(item.meaning || item.definition || item.back || "");
-      } else if ("hiragana" in item || "kanji" in item && !("front" in item || "term" in item || "word" in item || "jp" in item)) {
+      } else if (
+        "hiragana" in item ||
+        ("kanji" in item &&
+          !("front" in item || "term" in item || "word" in item || "jp" in item))
+      ) {
         const hira = utils.normalizeText(item.hiragana || "");
         f = extraKanji ? (hira ? hira + "\n" + extraKanji : extraKanji) : hira;
         b = utils.normalizeText(item.meaning || item.definition || item.back || "");
@@ -80,16 +237,25 @@
     return out;
   }
 
-  function parseDelimitedCards(text, cardSep, fieldSep) {
+  function unescapeCustomDelimiter(raw) {
+    return String(raw || "")
+      .replace(/\\n/g, "\n")
+      .replace(/\\r/g, "\r")
+      .replace(/\\t/g, "\t");
+  }
+
+  function parseDelimitedCards(text, cardSep, termSep) {
+    if (!termSep) return [];
     const chunks = cardSep ? text.split(cardSep) : text.split("\n");
     const out = [];
     chunks.forEach((rawChunk) => {
-      const chunk = String(rawChunk || "").trim();
-      if (!chunk) return;
-      const idx = chunk.indexOf(fieldSep);
+      if (!rawChunk || !rawChunk.trim()) return;
+      const chunk =
+        termSep === "\t" ? rawChunk.replace(/^\n+|\n+$/g, "") : rawChunk.trim();
+      const idx = chunk.indexOf(termSep);
       if (idx <= 0) return;
       const front = utils.normalizeText(chunk.slice(0, idx));
-      const back = utils.normalizeText(chunk.slice(idx + fieldSep.length));
+      const back = utils.normalizeText(chunk.slice(idx + termSep.length));
       if (front && back) out.push({ front, back });
     });
     return out;
@@ -121,65 +287,103 @@
     return out;
   }
 
-  function parseImportText(rawText, formatMode) {
+  function parseImportText(rawText, modeOrOpts) {
     const text = String(rawText || "")
       .replace(/\r\n/g, "\n")
-      .replace(/\r/g, "\n")
-      .trim();
-    if (!text) return { cards: [], detected: "empty" };
+      .replace(/\r/g, "\n");
+    const trimmed = text.trim();
+    if (!trimmed) return { cards: [], detected: "empty", error: "" };
 
+    if (modeOrOpts && typeof modeOrOpts === "object") {
+      if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+        try {
+          const jsonCards = parseJsonDeckCards(trimmed);
+          if (jsonCards.length > 0) {
+            return { cards: jsonCards, detected: "JSON", error: "" };
+          }
+        } catch (_err) {
+          // Tiep tuc tach theo ky tu phan cach nguoi dung chon
+        }
+      }
+
+      if (modeOrOpts.missingTerm) {
+        return {
+          cards: [],
+          detected: "custom",
+          error: 'Nhập ký tự vào ô "Khác" ở mục Giữa từ và định nghĩa.',
+        };
+      }
+      if (modeOrOpts.missingCard) {
+        return {
+          cards: [],
+          detected: "custom",
+          error: 'Nhập ký tự vào ô "Khác" ở mục Giữa các thẻ.',
+        };
+      }
+
+      const cards = parseDelimitedCards(
+        text,
+        modeOrOpts.cardSep,
+        modeOrOpts.termSep
+      );
+      return { cards, detected: "custom", error: "" };
+    }
+
+    const formatMode = modeOrOpts || "auto";
     if (formatMode === "json") {
       try {
-        return { cards: parseJsonDeckCards(text), detected: "JSON" };
+        return { cards: parseJsonDeckCards(trimmed), detected: "JSON", error: "" };
       } catch (_err) {
-        return { cards: [], detected: "JSON lỗi cú pháp" };
+        return { cards: [], detected: "JSON lỗi cú pháp", error: "JSON lỗi cú pháp." };
       }
     }
 
     if (formatMode === "quizlet") {
-      if (text.includes("**")) {
+      if (trimmed.includes("**")) {
         return {
-          cards: parseDelimitedCards(text, "**", "++"),
+          cards: parseDelimitedCards(trimmed, "**", "++"),
           detected: "Quizlet (++ / **)",
+          error: "",
         };
       }
       return {
-        cards: parseDelimitedCards(text, "", "++"),
+        cards: parseDelimitedCards(trimmed, "\n", "++"),
         detected: "Quizlet (++ / xuống dòng)",
+        error: "",
       };
     }
 
     if (formatMode === "knowt") {
-      return { cards: parseKnowtText(text), detected: "Knowt (Tab / ký hiệu)" };
+      return { cards: parseKnowtText(text), detected: "Knowt (Tab / ký hiệu)", error: "" };
     }
 
-    // auto
-    if (text.startsWith("[") || text.startsWith("{")) {
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
       try {
-        return { cards: parseJsonDeckCards(text), detected: "JSON" };
+        return { cards: parseJsonDeckCards(trimmed), detected: "JSON", error: "" };
       } catch (_err) {
         // Tiep tuc thu dinh dang van ban
       }
     }
-    if (text.includes("++") && text.includes("**")) {
+    if (trimmed.includes("++") && trimmed.includes("**")) {
       return {
-        cards: parseDelimitedCards(text, "**", "++"),
+        cards: parseDelimitedCards(trimmed, "**", "++"),
         detected: "Quizlet (++ / **)",
+        error: "",
       };
     }
-    // Uu tien nhan dien Knowt (Tab) truoc "++" de tranh nham tu nhu "C++"
-    const nonEmptyLines = text.split("\n").filter((l) => l.trim().length > 0);
+    const nonEmptyLines = trimmed.split("\n").filter((l) => l.trim().length > 0);
     const tabLineCount = nonEmptyLines.filter((l) => l.includes("\t")).length;
     if (tabLineCount > 0 && tabLineCount >= Math.ceil(nonEmptyLines.length * 0.5)) {
-      return { cards: parseKnowtText(text), detected: "Knowt (Tab)" };
+      return { cards: parseKnowtText(text), detected: "Knowt (Tab)", error: "" };
     }
-    if (text.includes("++")) {
+    if (trimmed.includes("++")) {
       return {
-        cards: parseDelimitedCards(text, "", "++"),
+        cards: parseDelimitedCards(trimmed, "\n", "++"),
         detected: "Quizlet (++ / xuống dòng)",
+        error: "",
       };
     }
-    return { cards: parseKnowtText(text), detected: "Knowt / Tab" };
+    return { cards: parseKnowtText(text), detected: "Knowt / Tab", error: "" };
   }
 
   /* ==================== CAI DAT (#settings-modal) ==================== */
@@ -191,6 +395,7 @@
       btnDone: document.getElementById("btn-settings-done"),
       quizMode: document.getElementById("set-quiz-mode"),
       sessionSize: document.getElementById("set-session-size"),
+      collapseNotes: document.getElementById("ui-collapse-notes"),
       crossCount: document.getElementById("set-cross-count"),
       crossCountVal: document.getElementById("set-cross-count-val"),
       shuffleOptions: document.getElementById("set-shuffle-options"),
@@ -260,6 +465,7 @@
 
     if (els.quizMode) els.quizMode.value = s.quizMode;
     if (els.sessionSize) els.sessionSize.value = s.sessionSize;
+    if (els.collapseNotes) els.collapseNotes.checked = readCollapseNotesPref();
     if (els.crossCount) els.crossCount.value = String(s.crossCount);
     if (els.crossCountVal) els.crossCountVal.textContent = String(s.crossCount);
     if (els.shuffleOptions) els.shuffleOptions.checked = Boolean(s.shuffleOptions);
@@ -359,7 +565,6 @@
           throw new Error("File JSON không đúng định dạng sao lưu.");
         }
 
-        // Chuan hoa truoc de dinh dang phang cu ("deckId::cardKey") van danh dau dung deckId dirty
         const normImportedProg = App.normalize.normalizeProgressMap(
           parsed.progress || parsed.decks || {}
         );
@@ -387,10 +592,12 @@
 
     const close = () => ui.closeModal("settings-modal");
     if (els.btnClose) els.btnClose.addEventListener("click", close);
-    if (els.btnDone) els.btnDone.addEventListener("click", () => {
-      saveSyncCredentialsFromInputs(true);
-      close();
-    });
+    if (els.btnDone) {
+      els.btnDone.addEventListener("click", () => {
+        saveSyncCredentialsFromInputs(true);
+        close();
+      });
+    }
     els.modal.addEventListener("click", (ev) => {
       if (ev.target === els.modal || ev.target.classList.contains("modal-backdrop")) {
         saveSyncCredentialsFromInputs(true);
@@ -406,6 +613,17 @@
     if (els.sessionSize) {
       els.sessionSize.addEventListener("change", () => {
         App.storage.updateSettings({ sessionSize: els.sessionSize.value });
+      });
+    }
+    if (els.collapseNotes) {
+      els.collapseNotes.addEventListener("change", () => {
+        const isOn = Boolean(els.collapseNotes.checked);
+        applyCollapseNotesPref(isOn);
+        try {
+          window.localStorage.setItem(COLLAPSE_NOTES_KEY, isOn ? "1" : "0");
+        } catch (_err) {
+          // Bo qua neu trinh duyet chan localStorage
+        }
       });
     }
     if (els.crossCount) {
@@ -600,62 +818,280 @@
     window.addEventListener("app:sync-status", updateSyncStatusInModal);
   }
 
-  /* ==================== NHAP BAI MOI (#import-modal) ==================== */
+  /* ==================== NHAP DU LIEU (#import-modal) ==================== */
 
   function getImportEls() {
     return {
       modal: document.getElementById("import-modal"),
       btnClose: document.getElementById("btn-close-import"),
       btnCancel: document.getElementById("btn-import-cancel"),
+      btnTrial: document.getElementById("btn-import-trial"),
       btnSubmit: document.getElementById("btn-import-submit"),
       nameInput: document.getElementById("import-deck-name"),
-      folderInput: document.getElementById("import-folder"),
-      formatSelect: document.getElementById("import-format"),
-      fileInput: document.getElementById("import-file"),
+      fileInput: document.getElementById("import-file-input"),
+      btnPickFile: document.getElementById("btn-import-pick-file"),
+      fileLabel: document.getElementById("import-file-label"),
+      btnClearFile: document.getElementById("btn-import-clear-file"),
       textarea: document.getElementById("import-textarea"),
-      preview: document.getElementById("import-preview"),
+      termCustom: document.getElementById("import-term-custom"),
+      cardCustom: document.getElementById("import-card-custom"),
+      previewCount: document.getElementById("import-preview-count"),
+      previewBox: document.getElementById("import-preview"),
     };
+  }
+
+  function getRadioValue(groupName, fallback) {
+    const el = document.querySelector('input[name="' + groupName + '"]:checked');
+    return el ? el.value : fallback;
+  }
+
+  function setRadioValue(groupName, value) {
+    const target = document.querySelector(
+      'input[name="' + groupName + '"][value="' + value + '"]'
+    );
+    if (target) target.checked = true;
+  }
+
+  function resolveImportDelimiters() {
+    const els = getImportEls();
+    const termMode = getRadioValue("import-term-sep", "tab");
+    const cardMode = getRadioValue("import-card-sep", "newline");
+
+    let termSep = "\t";
+    let missingTerm = false;
+    if (termMode === "comma") termSep = ",";
+    else if (termMode === "quizlet_plus") termSep = "++";
+    else if (termMode === "custom") {
+      termSep = unescapeCustomDelimiter(els.termCustom ? els.termCustom.value : "");
+      if (!termSep) missingTerm = true;
+    }
+
+    let cardSep = "\n";
+    let missingCard = false;
+    if (cardMode === "semicolon") cardSep = ";";
+    else if (cardMode === "quizlet_star") cardSep = "**";
+    else if (cardMode === "custom") {
+      cardSep = unescapeCustomDelimiter(els.cardCustom ? els.cardCustom.value : "");
+      if (!cardSep) missingCard = true;
+    }
+
+    return { termSep, cardSep, missingTerm, missingCard };
+  }
+
+  function autoDetectAndSyncRadios(rawText, fileName) {
+    if (!rawText) return;
+    const trimmed = rawText.trim();
+    if (!trimmed || trimmed.startsWith("[") || trimmed.startsWith("{")) return;
+
+    const hasStar = rawText.includes("**");
+    const hasPlus = rawText.includes("++");
+    const hasTab = rawText.includes("\t");
+    const isCsv = /\.csv$/i.test(String(fileName || ""));
+
+    if (hasPlus && hasStar) {
+      setRadioValue("import-term-sep", "quizlet_plus");
+      setRadioValue("import-card-sep", "quizlet_star");
+    } else if (hasTab) {
+      setRadioValue("import-term-sep", "tab");
+      setRadioValue("import-card-sep", "newline");
+    } else if (hasPlus && !hasTab) {
+      setRadioValue("import-term-sep", "quizlet_plus");
+      setRadioValue("import-card-sep", "newline");
+    } else if (isCsv) {
+      setRadioValue("import-term-sep", "comma");
+      setRadioValue("import-card-sep", "newline");
+    }
+  }
+
+  function clearSelectedImportFile(clearText) {
+    const els = getImportEls();
+    if (els.fileInput) els.fileInput.value = "";
+    if (els.fileLabel) {
+      els.fileLabel.textContent = DEFAULT_FILE_LABEL;
+      els.fileLabel.classList.remove("has-file");
+    }
+    if (els.btnClearFile) els.btnClearFile.classList.add("hidden");
+    if (clearText) {
+      importState.userPickedDelimiter = false;
+      if (els.textarea) els.textarea.value = "";
+      if (els.nameInput) els.nameInput.value = "bai_moi";
+      updateImportPreview();
+    }
+  }
+
+  function loadImportFile(file) {
+    if (!file) return;
+    const els = getImportEls();
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || "");
+      if (els.textarea) els.textarea.value = text;
+      if (els.nameInput) {
+        const base = file.name.replace(/\.(json|txt|csv|tsv)$/i, "").trim();
+        if (base) els.nameInput.value = base;
+      }
+      if (els.fileLabel) {
+        els.fileLabel.textContent = file.name;
+        els.fileLabel.classList.add("has-file");
+      }
+      if (els.btnClearFile) els.btnClearFile.classList.remove("hidden");
+
+      importState.userPickedDelimiter = false;
+      autoDetectAndSyncRadios(text, file.name);
+      updateImportPreview();
+    };
+    reader.onerror = () => {
+      ui.toast("Không đọc được file đã chọn.", "error");
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function getCurrentParsedImport() {
+    const els = getImportEls();
+    const raw = els.textarea ? els.textarea.value : "";
+    if (!raw.trim()) {
+      return { cards: [], detected: "empty", error: "" };
+    }
+    return parseImportText(raw, resolveImportDelimiters());
   }
 
   function updateImportPreview() {
     const els = getImportEls();
-    if (!els.preview || !els.textarea) return;
-    const mode = els.formatSelect ? els.formatSelect.value : "auto";
+    if (!els.previewBox || !els.textarea) return;
+
     const raw = els.textarea.value || "";
     if (!raw.trim()) {
-      els.preview.textContent = "Chưa có dữ liệu.";
-      els.preview.className = "import-preview";
+      if (els.previewCount) {
+        els.previewCount.textContent = "0 thẻ";
+        els.previewCount.className = "import-preview-count";
+      }
+      els.previewBox.innerHTML =
+        '<div class="import-preview-empty">Không có nội dung để xem trước</div>';
       return;
     }
-    const parsed = parseImportText(raw, mode);
-    if (parsed.cards.length === 0) {
-      els.preview.textContent =
-        "Chưa tách được thẻ nào (" + parsed.detected + "). Kiểm tra dấu phân cách.";
-      els.preview.className = "import-preview is-warn";
+
+    const parsed = getCurrentParsedImport();
+    const total = parsed.cards.length;
+
+    if (els.previewCount) {
+      if (total > 0) {
+        const tag = parsed.detected === "JSON" ? " (JSON)" : "";
+        els.previewCount.textContent = total + " thẻ" + tag;
+        els.previewCount.className = "import-preview-count is-ok";
+      } else {
+        els.previewCount.textContent = "0 thẻ";
+        els.previewCount.className = "import-preview-count is-warn";
+      }
+    }
+
+    if (total === 0) {
+      const msg =
+        parsed.error ||
+        "Chưa tách được thẻ nào — hãy kiểm tra lại dấu ngăn cách bên trên.";
+      els.previewBox.innerHTML =
+        '<div class="import-preview-empty is-warn">' +
+        ui.escapeHtml(msg) +
+        "</div>";
       return;
     }
-    const sample = parsed.cards
-      .slice(0, 2)
-      .map((c) => c.front.replace(/\n/g, " / ") + " → " + c.back)
-      .join(" | ");
-    els.preview.textContent =
-      "Nhận diện " +
-      parsed.cards.length +
-      " thẻ (" +
-      parsed.detected +
-      "). Ví dụ: " +
-      sample;
-    els.preview.className = "import-preview is-ok";
+
+    const slice = parsed.cards.slice(0, PREVIEW_LIMIT);
+    const html = slice.map(
+      (c, idx) =>
+        '<div class="import-preview-item">' +
+        '<span class="import-preview-idx">' +
+        (idx + 1) +
+        "</span>" +
+        '<span class="import-preview-front">' +
+        ui.escapeHtml(c.front) +
+        "</span>" +
+        '<span class="import-preview-back">' +
+        ui.escapeHtml(c.back) +
+        "</span>" +
+        "</div>"
+    );
+
+    if (total > slice.length) {
+      html.push(
+        '<div class="import-preview-more">... và ' +
+          (total - slice.length) +
+          " thẻ nữa</div>"
+      );
+    }
+
+    els.previewBox.innerHTML = html.join("");
   }
 
   function resetImportForm() {
     const els = getImportEls();
     if (!els.modal) return;
-    if (els.nameInput) els.nameInput.value = "";
-    if (els.folderInput && !els.folderInput.value) els.folderInput.value = "Tự nhập";
-    if (els.fileInput) els.fileInput.value = "";
+    importState.userPickedDelimiter = false;
+    clearSelectedImportFile(false);
     if (els.textarea) els.textarea.value = "";
+    if (els.nameInput) els.nameInput.value = "bai_moi";
+    if (els.termCustom) els.termCustom.value = "";
+    if (els.cardCustom) els.cardCustom.value = "";
+    setRadioValue("import-term-sep", "tab");
+    setRadioValue("import-card-sep", "newline");
     updateImportPreview();
+  }
+
+  function sanitizeJsonFilename(rawName) {
+    const clean = String(rawName || "")
+      .trim()
+      .replace(/\.json$/i, "")
+      .replace(/[\\/:*?"<>|]+/g, "_")
+      .replace(/\s+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    return (clean || "bai_moi") + ".json";
+  }
+
+  function downloadCardsJsonFile(cards, fileName) {
+    const blob = new Blob([JSON.stringify(cards, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function buildTrialCards(deckId, rawCards) {
+    return rawCards.map((c, index) => {
+      const front = utils.normalizeText(c.front || "");
+      const back = utils.normalizeText(c.back || "");
+      const lines = front
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const displayMain = lines[0] || front;
+      const displaySub = lines.slice(1).join(" • ");
+      const key = "trial_" + index;
+      return {
+        deckId,
+        index,
+        key,
+        explicitId: "",
+        schema: "front_back",
+        origFront: front,
+        origBack: back,
+        origHira: "",
+        origKanji: "",
+        note: "",
+        front,
+        back,
+        displayMain,
+        displaySub,
+        speechText: displayMain || front,
+        isEdited: false,
+        editRecord: null,
+        aliases: [key],
+      };
+    });
   }
 
   function bindImportModal() {
@@ -671,60 +1107,160 @@
       }
     });
 
-    if (els.textarea) {
-      els.textarea.addEventListener("input", updateImportPreview);
-    }
-    if (els.formatSelect) {
-      els.formatSelect.addEventListener("change", updateImportPreview);
-    }
-    if (els.fileInput) {
+    if (els.btnPickFile && els.fileInput) {
+      els.btnPickFile.addEventListener("click", () => {
+        els.fileInput.value = "";
+        els.fileInput.click();
+      });
       els.fileInput.addEventListener("change", () => {
         const f = els.fileInput.files && els.fileInput.files[0];
-        if (!f) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (els.textarea) els.textarea.value = String(reader.result || "");
-          if (els.nameInput && !els.nameInput.value.trim()) {
-            els.nameInput.value = f.name.replace(/\.(json|txt|csv|tsv)$/i, "");
-          }
-          if (els.formatSelect && /\.json$/i.test(f.name)) {
-            els.formatSelect.value = "json";
+        if (f) loadImportFile(f);
+      });
+    }
+
+    if (els.btnClearFile) {
+      els.btnClearFile.addEventListener("click", () => {
+        clearSelectedImportFile(true);
+      });
+    }
+
+    if (els.textarea) {
+      els.textarea.addEventListener("input", () => {
+        const val = els.textarea.value || "";
+        if (!val.trim()) {
+          importState.userPickedDelimiter = false;
+        } else if (!importState.userPickedDelimiter) {
+          autoDetectAndSyncRadios(val);
+        }
+        updateImportPreview();
+      });
+
+      els.textarea.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        els.textarea.classList.add("is-dragover");
+      });
+      els.textarea.addEventListener("dragleave", () => {
+        els.textarea.classList.remove("is-dragover");
+      });
+      els.textarea.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        els.textarea.classList.remove("is-dragover");
+        const f =
+          ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (f) loadImportFile(f);
+      });
+    }
+
+    document
+      .querySelectorAll('input[name="import-term-sep"], input[name="import-card-sep"]')
+      .forEach((radio) => {
+        radio.addEventListener("change", () => {
+          importState.userPickedDelimiter = true;
+          if (radio.value === "custom") {
+            const targetInput =
+              radio.name === "import-term-sep" ? els.termCustom : els.cardCustom;
+            if (targetInput) setTimeout(() => targetInput.focus(), 0);
           }
           updateImportPreview();
-        };
-        reader.readAsText(f, "utf-8");
+        });
+      });
+
+    if (els.termCustom) {
+      els.termCustom.addEventListener("focus", () => {
+        setRadioValue("import-term-sep", "custom");
+        importState.userPickedDelimiter = true;
+        updateImportPreview();
+      });
+      els.termCustom.addEventListener("input", () => {
+        setRadioValue("import-term-sep", "custom");
+        importState.userPickedDelimiter = true;
+        updateImportPreview();
+      });
+    }
+
+    if (els.cardCustom) {
+      els.cardCustom.addEventListener("focus", () => {
+        setRadioValue("import-card-sep", "custom");
+        importState.userPickedDelimiter = true;
+        updateImportPreview();
+      });
+      els.cardCustom.addEventListener("input", () => {
+        setRadioValue("import-card-sep", "custom");
+        importState.userPickedDelimiter = true;
+        updateImportPreview();
+      });
+    }
+
+    if (els.btnTrial) {
+      els.btnTrial.addEventListener("click", () => {
+        const parsed = getCurrentParsedImport();
+        if (parsed.cards.length === 0) {
+          ui.toast(parsed.error || "Chưa có thẻ hợp lệ để học thử.", "error");
+          return;
+        }
+        if (!App.quiz) return;
+
+        installTrialProgressGuard();
+        _trialProgress.clear();
+
+        const rawName =
+          (els.nameInput && els.nameInput.value.trim().replace(/\.json$/i, "")) ||
+          "bai_moi";
+        const trialDeckId = TRIAL_PREFIX + Date.now();
+        const trialCards = buildTrialCards(trialDeckId, parsed.cards);
+        const items = trialCards.map((card) => ({
+          deckId: trialDeckId,
+          deckName: rawName,
+          card,
+        }));
+
+        if (App.audio) App.audio.unlockAudio();
+        close();
+        App.quiz.startCustomItems(items, "Học thử: " + rawName);
       });
     }
 
     if (els.btnSubmit) {
       els.btnSubmit.addEventListener("click", () => {
-        const mode = els.formatSelect ? els.formatSelect.value : "auto";
-        const raw = els.textarea ? els.textarea.value : "";
-        const parsed = parseImportText(raw, mode);
-
+        const parsed = getCurrentParsedImport();
         if (parsed.cards.length === 0) {
-          ui.toast("Chưa có thẻ hợp lệ để thêm.", "error");
+          ui.toast(parsed.error || "Chưa có thẻ hợp lệ để lưu.", "error");
           return;
         }
+
         const deckName =
-          (els.nameInput && els.nameInput.value.trim()) ||
-          "Bài mới " + new Date().toLocaleDateString("vi-VN");
-        const folderPath =
-          (els.folderInput && els.folderInput.value.trim()) || "Tự nhập";
+          (els.nameInput && els.nameInput.value.trim().replace(/\.json$/i, "").trim()) ||
+          "bai_moi";
+        const fileName = sanitizeJsonFilename(deckName);
 
         const created = App.data.addCustomDeck({
           name: deckName,
-          groupPath: folderPath,
+          groupPath: "",
           cards: parsed.cards,
         });
         if (!created) {
           ui.toast("Không tạo được bài học mới.", "error");
           return;
         }
-        ui.toast(
-          'Đã thêm "' + deckName + '" (' + parsed.cards.length + " từ).",
-          "ok"
-        );
+
+        try {
+          downloadCardsJsonFile(parsed.cards, fileName);
+          ui.toast(
+            'Đã lưu "' +
+              deckName +
+              '" (' +
+              parsed.cards.length +
+              " thẻ) & tải " +
+              fileName,
+            "ok"
+          );
+        } catch (_err) {
+          ui.toast(
+            'Đã lưu "' + deckName + '" (' + parsed.cards.length + " thẻ) vào thư viện.",
+            "ok"
+          );
+        }
+
         resetImportForm();
         close();
         if (App.lobby) App.lobby.render();
@@ -784,6 +1320,9 @@
   function bootstrap() {
     const st = App.storage.loadState();
     ui.applyFontSizes(st.settings);
+    applyCollapseNotesPref(readCollapseNotesPref());
+    initSquareFavicon();
+    installTrialProgressGuard();
 
     hookOpenModalRefresh();
     bindSettingsModal();

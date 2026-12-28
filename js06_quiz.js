@@ -2,7 +2,8 @@
  * js06_quiz.js
  * - Tao phien hoc: bai don (smart/due/new/all), ca thu muc (de quy), toan cuc den han, danh sach loc
  * - Tron cheo crossCount (CHI lay tu da hoc den han tu bai khac, khong lay Lv0)
- * - Luoi dap an 2x2, 1 nut loa lon o tren (khong co loa duoi)
+ * - Luoi dap an 2x2 nhan A/B/C/D, 1 nut loa lon o tren (khong co loa duoi), nut Cai dat ngay trong Quiz
+ * - Tach dong 1 / dong phu 2+ kem huy hieu ••• va an giu 360ms phong to/thu nho dong phu (khong bam nham)
  * - Banner ket qua noi phia tren van cuon duoc dap an; cham dap an dung cung qua the
  * - An giu dong chinh / dong phu (kanji) de phong to (#quiz-zoom-overlay)
  * - Ho tro sua tu ngay trong luc lam bai, tu dong dong bo cuoi phien & phim tat 1-4 / Space / R / E
@@ -15,7 +16,9 @@
   const ui = App.ui;
   const srs = App.srs;
 
+  const OPTION_KEYS = ["A", "B", "C", "D"];
   const HOLD_ZOOM_MS = 260;
+  const HOLD_NOTE_MS = 360;
 
   const state = {
     initialized: false,
@@ -33,6 +36,11 @@
     holdTimer: null,
     holdStart: null,
     zoomActive: false,
+    optHoldTimer: null,
+    optHoldBtn: null,
+    optHoldStart: null,
+    optHoldTriggered: false,
+    suppressOptClickUntil: 0,
     loading: false,
   };
 
@@ -43,6 +51,7 @@
       summaryArea: document.getElementById("quiz-summary"),
       btnBack: document.getElementById("btn-quiz-back"),
       btnEdit: document.getElementById("btn-quiz-edit"),
+      btnSettings: document.getElementById("btn-quiz-settings"),
       btnSpeak: document.getElementById("btn-quiz-speak"),
       titleEl: document.getElementById("quiz-deck-title"),
       counterEl: document.getElementById("quiz-counter"),
@@ -96,6 +105,22 @@
       state.holdTimer = null;
     }
     state.holdStart = null;
+  }
+
+  function cancelOptionHold() {
+    if (state.optHoldTimer) {
+      clearTimeout(state.optHoldTimer);
+      state.optHoldTimer = null;
+    }
+    if (state.optHoldBtn) {
+      state.optHoldBtn.classList.remove("holding");
+      state.optHoldBtn = null;
+    }
+    state.optHoldStart = null;
+    if (state.optHoldTriggered) {
+      state.suppressOptClickUntil = Date.now() + 450;
+      state.optHoldTriggered = false;
+    }
   }
 
   function hideZoomOverlay() {
@@ -560,25 +585,76 @@
     });
   }
 
+  function splitOptionLines(rawText) {
+    const raw = String(rawText || "").replace(/\r\n?/g, "\n");
+    const idx = raw.indexOf("\n");
+    if (idx === -1) return null;
+    const line1 = raw.slice(0, idx).trim();
+    const rest = raw.slice(idx + 1).replace(/^\n+/, "").trim();
+    if (!line1 || !rest) return null;
+    return { line1, rest };
+  }
+
+  function getOptionParts(opt) {
+    const text = String((opt && opt.text) || "");
+    const sub = String((opt && opt.sub) || "").trim();
+    const split = splitOptionLines(text);
+    if (sub && split) {
+      return { main: split.line1, note: split.rest + "\n" + sub, hasNote: true };
+    }
+    if (sub) {
+      return { main: text.trim(), note: sub, hasNote: true };
+    }
+    if (split) {
+      return { main: split.line1, note: split.rest, hasNote: true };
+    }
+    return { main: text, note: "", hasNote: false };
+  }
+
+  function renderOptionBodyHtml(opt, idx) {
+    const keyLabel = OPTION_KEYS[idx] || String(idx + 1);
+    const parts = getOptionParts(opt);
+    if (parts.hasNote) {
+      return (
+        '<span class="quiz-opt-key">' +
+        keyLabel +
+        "</span>" +
+        '<span class="quiz-opt-body">' +
+        '<span class="opt-head-row">' +
+        '<span class="quiz-opt-main">' +
+        ui.escapeHtml(parts.main) +
+        "</span>" +
+        '<span class="option-note-badge" aria-hidden="true">•••</span>' +
+        "</span>" +
+        '<span class="quiz-opt-sub opt-line-note">' +
+        ui.escapeHtml(parts.note) +
+        "</span>" +
+        "</span>"
+      );
+    }
+    return (
+      '<span class="quiz-opt-key">' +
+      keyLabel +
+      "</span>" +
+      '<span class="quiz-opt-body">' +
+      '<span class="quiz-opt-main">' +
+      ui.escapeHtml(parts.main) +
+      "</span>" +
+      "</span>"
+    );
+  }
+
   function renderOptionsHtml() {
     return state.currentOptions
       .map((opt, idx) => {
-        const subHtml = opt.sub
-          ? '<span class="quiz-opt-sub">' + ui.escapeHtml(opt.sub) + "</span>"
-          : "";
+        const parts = getOptionParts(opt);
         return (
-          '<button type="button" class="quiz-opt" data-opt-idx="' +
+          '<button type="button" class="quiz-opt' +
+          (parts.hasNote ? " has-note" : "") +
+          '" data-opt-idx="' +
           idx +
           '">' +
-          '<span class="quiz-opt-key">' +
-          (idx + 1) +
-          "</span>" +
-          '<span class="quiz-opt-body">' +
-          '<span class="quiz-opt-main">' +
-          ui.escapeHtml(opt.text) +
-          "</span>" +
-          subHtml +
-          "</span>" +
+          renderOptionBodyHtml(opt, idx) +
           "</button>"
         );
       })
@@ -608,6 +684,8 @@
 
   function renderCurrentQuestion() {
     clearAutoNext();
+    cancelOptionHold();
+    state.suppressOptClickUntil = 0;
     hideZoomOverlay();
 
     if (state.index >= state.queue.length) {
@@ -764,6 +842,7 @@
 
   function showSummary() {
     clearAutoNext();
+    cancelOptionHold();
     hideZoomOverlay();
     flushSyncIfDirty();
 
@@ -827,6 +906,7 @@
 
   function exitQuiz() {
     clearAutoNext();
+    cancelOptionHold();
     hideZoomOverlay();
     App.audio.stop();
     flushSyncIfDirty();
@@ -857,19 +937,10 @@
             '[data-opt-idx="' + correctIdx + '"]'
           );
           if (optBtn) {
-            const mEl = optBtn.querySelector(".quiz-opt-main");
-            const sEl = optBtn.querySelector(".quiz-opt-sub");
-            if (mEl) mEl.textContent = opt.text;
-            if (sEl) sEl.textContent = opt.sub;
-            else if (opt.sub) {
-              const body = optBtn.querySelector(".quiz-opt-body");
-              if (body) {
-                const ns = document.createElement("span");
-                ns.className = "quiz-opt-sub";
-                ns.textContent = opt.sub;
-                body.appendChild(ns);
-              }
-            }
+            const parts = getOptionParts(opt);
+            optBtn.classList.toggle("has-note", parts.hasNote);
+            if (!parts.hasNote) optBtn.classList.remove("note-expanded");
+            optBtn.innerHTML = renderOptionBodyHtml(opt, correctIdx);
           }
         }
       }
@@ -965,6 +1036,12 @@
     if (els.btnBack) els.btnBack.addEventListener("click", exitQuiz);
     if (els.btnDone) els.btnDone.addEventListener("click", exitQuiz);
     if (els.btnEdit) els.btnEdit.addEventListener("click", openEditCurrentCard);
+    if (els.btnSettings) {
+      els.btnSettings.addEventListener("click", () => {
+        clearAutoNext();
+        ui.openModal("settings-modal");
+      });
+    }
     if (els.btnBannerEdit) els.btnBannerEdit.addEventListener("click", openEditCurrentCard);
     if (els.btnBannerNext) els.btnBannerNext.addEventListener("click", nextQuestion);
     if (els.btnSpeak) {
@@ -974,7 +1051,57 @@
       });
     }
     if (els.optionsWrap) {
+      // An giu 360ms tren dap an co dong phu de phong to / thu nho (khong bam nham dap an)
+      els.optionsWrap.addEventListener("pointerdown", (ev) => {
+        if (ev.pointerType === "mouse" && ev.button !== 0) return;
+        const btn = ev.target.closest(".quiz-opt.has-note");
+        if (!btn) return;
+        cancelOptionHold();
+        state.optHoldBtn = btn;
+        state.optHoldStart = { x: ev.clientX || 0, y: ev.clientY || 0 };
+        state.optHoldTriggered = false;
+        btn.classList.add("holding");
+
+        state.optHoldTimer = setTimeout(() => {
+          clearAutoNext();
+          btn.classList.remove("holding");
+          btn.classList.toggle("note-expanded");
+          state.optHoldTriggered = true;
+          state.suppressOptClickUntil = Date.now() + 450;
+          state.optHoldTimer = null;
+          state.optHoldBtn = null;
+          state.optHoldStart = null;
+        }, HOLD_NOTE_MS);
+      });
+
+      els.optionsWrap.addEventListener("pointermove", (ev) => {
+        if (!state.optHoldBtn || !state.optHoldStart) return;
+        const dx = (ev.clientX || 0) - state.optHoldStart.x;
+        const dy = (ev.clientY || 0) - state.optHoldStart.y;
+        if (Math.hypot(dx, dy) > 10) {
+          cancelOptionHold();
+        }
+      });
+
+      els.optionsWrap.addEventListener("pointerup", cancelOptionHold);
+      els.optionsWrap.addEventListener("pointercancel", cancelOptionHold);
+      els.optionsWrap.addEventListener("pointerleave", cancelOptionHold);
+      els.optionsWrap.addEventListener("contextmenu", (ev) => {
+        if (
+          state.optHoldBtn ||
+          state.optHoldTriggered ||
+          Date.now() < state.suppressOptClickUntil
+        ) {
+          ev.preventDefault();
+        }
+      });
+
       els.optionsWrap.addEventListener("click", (ev) => {
+        if (Date.now() < state.suppressOptClickUntil) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
         const btn = ev.target.closest(".quiz-opt");
         if (!btn) return;
         selectOption(Number(btn.getAttribute("data-opt-idx")));
