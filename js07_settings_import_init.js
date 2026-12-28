@@ -1,5 +1,5 @@
 /*
- * js07_main.js
+ * js07_settings_import_init.js
  * - Khoi dong toan bo ung dung & tu dong dong bo an toan (startup / online / visibilitychange)
  * - Dieu khien #settings-modal (che do hoi, SRS/Quiz, TTS, 4 thanh co chu, Google Sheets, backup/reset)
  * - Dieu khien #import-modal (ho tro Quizlet ++/**, Knowt Tab/newline, JSON da schema & doc file)
@@ -42,26 +42,38 @@
 
       let f = "";
       let b = "";
+      const extraKanji = utils.normalizeText(item.kanji || "");
+
       if ("hira_kata" in item) {
         const hira = utils.normalizeText(item.hira_kata || "");
-        const kanji = utils.normalizeText(item.kanji || "");
-        f = kanji ? hira + "\n" + kanji : hira;
+        f = extraKanji ? (hira ? hira + "\n" + extraKanji : extraKanji) : hira;
+        b = utils.normalizeText(item.meaning || item.definition || item.back || "");
+      } else if ("hiragana" in item || "kanji" in item && !("front" in item || "term" in item || "word" in item || "jp" in item)) {
+        const hira = utils.normalizeText(item.hiragana || "");
+        f = extraKanji ? (hira ? hira + "\n" + extraKanji : extraKanji) : hira;
         b = utils.normalizeText(item.meaning || item.definition || item.back || "");
       } else if ("front" in item || "back" in item) {
         f = utils.normalizeText(item.front || "");
         b = utils.normalizeText(item.back || "");
+        if (extraKanji && f && !f.includes("\n")) f = f + "\n" + extraKanji;
       } else if ("term" in item || "definition" in item) {
         f = utils.normalizeText(item.term || "");
         b = utils.normalizeText(item.definition || "");
+        if (extraKanji && f && !f.includes("\n")) f = f + "\n" + extraKanji;
       } else if ("word" in item || "meaning" in item) {
         f = utils.normalizeText(item.word || "");
         b = utils.normalizeText(item.meaning || "");
+        if (extraKanji && f && !f.includes("\n")) f = f + "\n" + extraKanji;
       } else if ("question" in item || "answer" in item) {
         f = utils.normalizeText(item.question || "");
         b = utils.normalizeText(item.answer || "");
       } else if ("q" in item || "a" in item) {
         f = utils.normalizeText(item.q || "");
         b = utils.normalizeText(item.a || "");
+      } else if ("jp" in item || "vi" in item) {
+        f = utils.normalizeText(item.jp || "");
+        b = utils.normalizeText(item.vi || "");
+        if (extraKanji && f && !f.includes("\n")) f = f + "\n" + extraKanji;
       }
       if (f && b) out.push({ front: f, back: b });
     });
@@ -154,6 +166,12 @@
         cards: parseDelimitedCards(text, "**", "++"),
         detected: "Quizlet (++ / **)",
       };
+    }
+    // Uu tien nhan dien Knowt (Tab) truoc "++" de tranh nham tu nhu "C++"
+    const nonEmptyLines = text.split("\n").filter((l) => l.trim().length > 0);
+    const tabLineCount = nonEmptyLines.filter((l) => l.includes("\t")).length;
+    if (tabLineCount > 0 && tabLineCount >= Math.ceil(nonEmptyLines.length * 0.5)) {
+      return { cards: parseKnowtText(text), detected: "Knowt (Tab)" };
     }
     if (text.includes("++")) {
       return {
@@ -341,9 +359,12 @@
           throw new Error("File JSON không đúng định dạng sao lưu.");
         }
 
+        // Chuan hoa truoc de dinh dang phang cu ("deckId::cardKey") van danh dau dung deckId dirty
+        const normImportedProg = App.normalize.normalizeProgressMap(
+          parsed.progress || parsed.decks || {}
+        );
         const merged = App.storage.mergeStateInto(App.storage.getState(), parsed);
-        const importedProg = parsed.progress || parsed.decks || {};
-        Object.keys(importedProg).forEach((deckId) => {
+        Object.keys(normImportedProg).forEach((deckId) => {
           merged.dirtyDecks[deckId] = true;
         });
         App.storage.saveState(merged);

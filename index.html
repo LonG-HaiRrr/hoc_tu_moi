@@ -3,261 +3,272 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d1117" />
+  <meta name="theme-color" content="#000000" />
   <meta name="referrer" content="no-referrer" />
   <title>Listen &amp; Learn — Ôn từ vựng SRS</title>
   <link rel="icon" type="image/png" href="logo_trangchu.png" />
   <link rel="apple-touch-icon" href="logo_trangchu.png" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&display=swap" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body>
-  <!-- ==================== MAN 1: SANH THU VIEN ==================== -->
-  <section id="screen-lobby" class="screen">
-    <header class="app-header">
-      <a class="brand" href="./" aria-label="Trang chủ Listen & Learn">
-        <img id="lobby-logo" class="brand-logo" src="logo_trangchu.png" alt="Logo" onerror="this.style.display='none'" />
-        <span class="brand-text">
-          <span id="lobby-title" class="brand-title">Listen &amp; Learn</span>
-          <span class="brand-sub">SRS 9 bậc • Offline &amp; Sheets</span>
-        </span>
-      </a>
-
-      <nav class="header-actions" aria-label="Tác vụ chính">
-        <button id="btn-lobby-sync" type="button" class="btn btn-sm btn-ghost btn-sync" title="Đồng bộ Google Sheets">
-          <span id="lobby-sync-dot" class="sync-dot dot-idle" aria-hidden="true"></span>
-          <span id="lobby-sync-text">Đồng bộ</span>
-        </button>
-        <button id="btn-open-progress" type="button" class="btn btn-sm btn-ghost">Tiến độ</button>
-        <button id="btn-open-import" type="button" class="btn btn-sm btn-ghost">+ Nhập bài</button>
-        <button id="btn-open-settings" type="button" class="btn btn-sm btn-ghost" aria-label="Cài đặt">Cài đặt</button>
-        <a id="link-github" class="btn btn-sm btn-ghost btn-icon-link" href="https://github.com/longhairrr/hoc_tu_moi" target="_blank" rel="noopener noreferrer" title="GitHub kho lưu trữ" aria-label="GitHub">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.13-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
-          </svg>
+  <div id="app-shell">
+    <!-- ==================== MAN 1: SANH THU VIEN ==================== -->
+    <section id="screen-lobby" class="screen">
+      <header class="app-header">
+        <a class="brand" href="./" aria-label="Trang chủ Listen & Learn">
+          <img id="lobby-logo" class="brand-logo" src="logo_trangchu.png" alt="Logo" onerror="this.style.display='none'" />
+          <span class="brand-text">
+            <span id="lobby-title" class="brand-title">Listen &amp; Learn</span>
+            <span class="brand-sub">SRS 9 bậc • Offline &amp; Sheets</span>
+          </span>
         </a>
-      </nav>
-    </header>
 
-    <main class="container">
-      <!-- KPI tong -->
-      <section class="panel kpi-panel" aria-label="Tổng quan tiến độ">
-        <div class="kpi-grid">
-          <div class="kpi-item">
-            <span class="kpi-label">Tổng từ</span>
-            <strong id="kpi-total" class="kpi-val">0</strong>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-label">Đến hạn ôn</span>
-            <strong id="kpi-due" class="kpi-val txt-due">0</strong>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-label">Đã học</span>
-            <strong id="kpi-studied" class="kpi-val">0</strong>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-label">Vững (Lv8–10)</span>
-            <strong id="kpi-mastered" class="kpi-val txt-mastered">0%</strong>
-          </div>
-        </div>
-        <div id="kpi-bar-wrap" class="kpi-bar-wrap"></div>
-        <div class="legend-row" aria-hidden="true">
-          <span class="legend-item"><i class="dot-mastered"></i>Lv8–10</span>
-          <span class="legend-item"><i class="dot-known"></i>Lv5–6</span>
-          <span class="legend-item"><i class="dot-mid"></i>Lv2–3</span>
-          <span class="legend-item"><i class="dot-lv1"></i>Lv1</span>
-        </div>
-        <div class="quick-actions">
-          <button id="btn-review-global-due" type="button" class="btn btn-warn">Ôn tất cả đến hạn</button>
-          <button id="btn-review-folder" type="button" class="btn btn-primary hidden">Ôn cả thư mục</button>
-          <button id="btn-review-folder-due" type="button" class="btn btn-warn hidden">Đến hạn thư mục</button>
-        </div>
-      </section>
-
-      <!-- Dieu huong & tim kiem -->
-      <section class="toolbar">
-        <nav id="lobby-breadcrumb" class="breadcrumb" aria-label="Đường dẫn thư mục"></nav>
-        <div class="toolbar-controls">
-          <div class="search-wrap">
-            <input id="lobby-search" class="input search-input" type="search" placeholder="Tìm bài học hoặc thư mục..." autocomplete="off" />
-            <button id="btn-lobby-search-clear" type="button" class="search-clear hidden" aria-label="Xóa tìm kiếm">×</button>
-          </div>
-          <select id="lobby-sort" class="select" aria-label="Sắp xếp bài học">
-            <option value="due_first">Ưu tiên đến hạn</option>
-            <option value="name_asc">Tên A → Z</option>
-            <option value="progress_asc">Tiến độ thấp trước</option>
-            <option value="new_first">Nhiều từ mới trước</option>
-          </select>
-          <label class="toggle-chip">
-            <input id="lobby-due-only" type="checkbox" />
-            <span>Chỉ bài đến hạn</span>
-          </label>
-        </div>
-      </section>
-
-      <section id="lobby-folders-section" class="catalog-section hidden">
-        <h2 class="section-heading">Thư mục</h2>
-        <div id="lobby-folders-grid" class="card-grid"></div>
-      </section>
-
-      <section id="lobby-decks-section" class="catalog-section hidden">
-        <h2 id="lobby-decks-heading" class="section-heading">Bài học</h2>
-        <div id="lobby-decks-grid" class="card-grid"></div>
-      </section>
-
-      <div id="lobby-empty" class="empty-box hidden"></div>
-    </main>
-  </section>
-
-  <!-- ==================== MAN 2: TIEN DO TU VUNG ==================== -->
-  <section id="screen-progress" class="screen hidden">
-    <header class="app-header">
-      <div class="header-left">
-        <button id="btn-progress-back" type="button" class="btn btn-sm btn-ghost">← Thư viện</button>
-        <h1 class="page-title">Tiến độ từ vựng</h1>
-      </div>
-      <div class="header-actions">
-        <button id="btn-progress-quiz-filtered" type="button" class="btn btn-sm btn-primary">Ôn tập danh sách</button>
-      </div>
-    </header>
-
-    <main class="container">
-      <section class="panel prog-filter-panel">
-        <div class="prog-filter-row">
-          <select id="progress-scope" class="select" aria-label="Chọn phạm vi"></select>
-          <select id="progress-status" class="select" aria-label="Lọc trạng thái">
-            <option value="all">Mọi trạng thái</option>
-            <option value="due">Đến hạn ôn</option>
-            <option value="new">Chưa học (Lv0)</option>
-            <option value="learning">Đang học (Lv1–3)</option>
-            <option value="known">Thuộc (Lv5–6)</option>
-            <option value="mastered">Vững (Lv8–10)</option>
-          </select>
-          <div class="search-wrap">
-            <input id="progress-search" class="input search-input" type="search" placeholder="Tìm kana, kanji, nghĩa, ghi chú..." autocomplete="off" />
-            <button id="btn-progress-search-clear" type="button" class="search-clear hidden" aria-label="Xóa tìm kiếm">×</button>
-          </div>
-        </div>
-        <div id="progress-level-pills" class="level-pills" aria-label="Lọc theo bậc"></div>
-        <div id="progress-summary" class="prog-summary"></div>
-      </section>
-
-      <div class="result-meta-bar">
-        <span id="progress-result-count">0 từ</span>
-        <span id="progress-loading" class="loading-pill hidden">Đang tải dữ liệu...</span>
-      </div>
-
-      <div id="progress-list" class="prog-list"></div>
-
-      <div id="progress-more-wrap" class="more-wrap hidden">
-        <button id="btn-progress-more" type="button" class="btn btn-ghost">Xem thêm</button>
-      </div>
-    </main>
-  </section>
-
-  <!-- ==================== MAN 3: QUIZ LAM BAI ==================== -->
-  <section id="screen-quiz" class="screen hidden">
-    <header class="quiz-topbar">
-      <button id="btn-quiz-back" type="button" class="btn btn-sm btn-ghost">← Thoát</button>
-      <div class="quiz-title-group">
-        <div id="quiz-deck-title" class="quiz-deck-title">Bài học</div>
-        <div id="quiz-counter" class="quiz-counter">0 / 0</div>
-      </div>
-      <button id="btn-quiz-edit" type="button" class="btn btn-sm btn-ghost" title="Sửa từ (phím E)">Sửa</button>
-      <div class="quiz-progress-track">
-        <div id="quiz-progress-fill" class="quiz-progress-fill"></div>
-      </div>
-    </header>
-
-    <main class="container quiz-container">
-      <div id="quiz-play-area">
-        <!-- Banner ket qua noi phia tren, van cuon duoc dap an ben duoi -->
-        <aside id="quiz-result-banner" class="quiz-result-banner hidden" aria-live="polite">
-          <div class="banner-main">
-            <div id="quiz-banner-status" class="banner-status">Chính xác!</div>
-            <div id="quiz-banner-srs" class="banner-srs"></div>
-            <div id="quiz-banner-detail" class="banner-detail"></div>
-          </div>
-          <div class="banner-actions">
-            <button id="btn-quiz-banner-edit" type="button" class="btn btn-sm btn-ghost">Sửa từ</button>
-            <button id="btn-quiz-next" type="button" class="btn btn-sm btn-primary">Tiếp tục →</button>
-          </div>
-        </aside>
-
-        <section class="panel quiz-question-card">
-          <div class="quiz-badges">
-            <span id="quiz-lv-badge" class="lv-badge lv-0">Lv0</span>
-            <span id="quiz-cross-badge" class="badge badge-cross hidden"></span>
-          </div>
-
-          <button id="btn-quiz-speak" type="button" class="quiz-speak-btn" title="Nghe phát âm (phím R)" aria-label="Nghe phát âm">
-            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-            </svg>
+        <nav class="header-actions" aria-label="Tác vụ chính">
+          <button id="btn-lobby-sync" type="button" class="btn btn-sm btn-pill-sync btn-sync" title="Đồng bộ Google Sheets">
+            <span id="lobby-sync-dot" class="sync-dot dot-idle" aria-hidden="true"></span>
+            <span id="lobby-sync-text">Đồng bộ</span>
           </button>
+          <button id="btn-open-progress" type="button" class="btn btn-sm btn-pill-progress">Tiến độ</button>
+          <button id="btn-open-import" type="button" class="btn btn-sm btn-pill-import">+ Nhập bài</button>
+          <button id="btn-open-settings" type="button" class="btn btn-sm btn-pill-settings" aria-label="Cài đặt">Cài đặt</button>
+          <a id="link-github" class="btn btn-sm btn-pill-github btn-icon-link" href="https://github.com/longhairrr/hoc_tu_moi" target="_blank" rel="noopener noreferrer" title="GitHub kho lưu trữ" aria-label="GitHub">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.13-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+            </svg>
+          </a>
+        </nav>
+      </header>
 
-          <div id="quiz-q-main" class="quiz-q-main" title="Ấn giữ để phóng to"></div>
-          <div id="quiz-q-sub" class="quiz-q-sub" title="Ấn giữ để phóng to Kanji"></div>
-          <div class="quiz-hint-line">Ấn giữ chữ để phóng to • Phím 1–4 chọn • R nghe • E sửa</div>
+      <main class="container">
+        <!-- KPI tong -->
+        <section class="panel kpi-panel" aria-label="Tổng quan tiến độ">
+          <div class="kpi-grid">
+            <div class="kpi-item kpi-neutral">
+              <span class="kpi-label">Tổng từ</span>
+              <strong id="kpi-total" class="kpi-val">0</strong>
+            </div>
+            <div class="kpi-item kpi-due">
+              <span class="kpi-label">Đến hạn ôn</span>
+              <strong id="kpi-due" class="kpi-val txt-due">0</strong>
+            </div>
+            <div class="kpi-item kpi-studied">
+              <span class="kpi-label">Đã học</span>
+              <strong id="kpi-studied" class="kpi-val">0</strong>
+            </div>
+            <div class="kpi-item kpi-mastered">
+              <span class="kpi-label">Vững (Lv8–10)</span>
+              <strong id="kpi-mastered" class="kpi-val txt-mastered">0%</strong>
+            </div>
+          </div>
+          <div id="kpi-bar-wrap" class="kpi-bar-wrap"></div>
+          <div class="legend-row" aria-hidden="true">
+            <span class="legend-item"><i class="dot-mastered"></i>Lv8–10</span>
+            <span class="legend-item"><i class="dot-known"></i>Lv5–6</span>
+            <span class="legend-item"><i class="dot-mid"></i>Lv2–3</span>
+            <span class="legend-item"><i class="dot-lv1"></i>Lv1</span>
+          </div>
+          <div class="quick-actions">
+            <button id="btn-review-global-due" type="button" class="btn btn-warn">Ôn tất cả đến hạn</button>
+            <button id="btn-review-folder" type="button" class="btn btn-interleave hidden">Ôn cả thư mục</button>
+            <button id="btn-review-folder-due" type="button" class="btn btn-warn hidden">Đến hạn thư mục</button>
+          </div>
         </section>
 
-        <section id="quiz-options" class="quiz-options-grid" aria-label="Danh sách đáp án"></section>
-      </div>
+        <!-- Dieu huong & tim kiem -->
+        <section class="toolbar">
+          <nav id="lobby-breadcrumb" class="breadcrumb" aria-label="Đường dẫn thư mục"></nav>
+          <div class="toolbar-controls">
+            <div class="search-wrap">
+              <input id="lobby-search" class="input search-input" type="search" placeholder="Tìm bài học hoặc thư mục..." autocomplete="off" />
+              <button id="btn-lobby-search-clear" type="button" class="search-clear hidden" aria-label="Xóa tìm kiếm">×</button>
+            </div>
+            <select id="lobby-sort" class="select" aria-label="Sắp xếp bài học">
+              <option value="due_first">Ưu tiên đến hạn</option>
+              <option value="name_asc">Tên A → Z</option>
+              <option value="progress_asc">Tiến độ thấp trước</option>
+              <option value="new_first">Nhiều từ mới trước</option>
+            </select>
+            <label class="toggle-chip">
+              <input id="lobby-due-only" type="checkbox" />
+              <span>Chỉ bài đến hạn</span>
+            </label>
+          </div>
+        </section>
 
-      <!-- Man tong ket cuoi phien -->
-      <section id="quiz-summary" class="panel quiz-summary hidden">
-        <h2 id="quiz-sum-title" class="sum-title">Hoàn thành phiên ôn</h2>
-        <div class="sum-kpi-grid">
-          <div class="kpi-item">
-            <span class="kpi-label">Chính xác</span>
-            <strong id="quiz-sum-accuracy" class="kpi-val">0%</strong>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-label">Đúng</span>
-            <strong id="quiz-sum-correct" class="kpi-val txt-ok">0</strong>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-label">Sai</span>
-            <strong id="quiz-sum-wrong" class="kpi-val txt-wrong">0</strong>
+        <section id="lobby-folders-section" class="catalog-section hidden">
+          <h2 class="section-heading">Thư mục</h2>
+          <div id="lobby-folders-grid" class="card-grid"></div>
+        </section>
+
+        <section id="lobby-decks-section" class="catalog-section hidden">
+          <h2 id="lobby-decks-heading" class="section-heading">Bài học</h2>
+          <div id="lobby-decks-grid" class="card-grid"></div>
+        </section>
+
+        <div id="lobby-empty" class="empty-box hidden"></div>
+      </main>
+    </section>
+
+    <!-- ==================== MAN 2: TIEN DO TU VUNG ==================== -->
+    <section id="screen-progress" class="screen hidden">
+      <header class="app-header">
+        <div class="header-left">
+          <button id="btn-progress-back" type="button" class="btn btn-sm btn-pill-settings">← Thư viện</button>
+          <div class="page-title-group">
+            <h1 class="page-title">Tiến độ từ vựng</h1>
+            <span class="page-sub">Thang 9 bậc: Lv0, Lv1–3, Lv5–6, Lv8–10</span>
           </div>
         </div>
-        <div class="sum-actions">
-          <button id="btn-quiz-retry-wrong" type="button" class="btn btn-warn">Học lại từ sai</button>
-          <button id="btn-quiz-continue" type="button" class="btn btn-primary">Học tiếp</button>
-          <button id="btn-quiz-done" type="button" class="btn btn-ghost">Về thư viện</button>
+        <div class="header-actions">
+          <button id="btn-progress-quiz-filtered" type="button" class="btn btn-sm btn-emerald">Ôn tập danh sách</button>
         </div>
-        <h3 class="section-heading">Các từ cần chú ý</h3>
-        <div id="quiz-sum-wrong-list" class="sum-wrong-list"></div>
-      </section>
-    </main>
+      </header>
 
-    <!-- Lop phong to khi an giu -->
-    <div id="quiz-zoom-overlay" class="zoom-overlay hidden" aria-hidden="true">
-      <div class="zoom-card">
-        <div id="quiz-zoom-main" class="zoom-main"></div>
-        <div id="quiz-zoom-sub" class="zoom-sub"></div>
+      <main class="container">
+        <section class="panel prog-filter-panel">
+          <div class="prog-filter-row">
+            <select id="progress-scope" class="select" aria-label="Chọn phạm vi"></select>
+            <select id="progress-status" class="select" aria-label="Lọc trạng thái">
+              <option value="all">Mọi trạng thái</option>
+              <option value="due">Đến hạn ôn</option>
+              <option value="new">Chưa học (Lv0)</option>
+              <option value="learning">Đang học (Lv1–3)</option>
+              <option value="known">Thuộc (Lv5–6)</option>
+              <option value="mastered">Vững (Lv8–10)</option>
+            </select>
+            <div class="search-wrap">
+              <input id="progress-search" class="input search-input" type="search" placeholder="Tìm kana, kanji, nghĩa, ghi chú..." autocomplete="off" />
+              <button id="btn-progress-search-clear" type="button" class="search-clear hidden" aria-label="Xóa tìm kiếm">×</button>
+            </div>
+          </div>
+          <div id="progress-level-pills" class="level-pills" aria-label="Lọc theo bậc"></div>
+          <div id="progress-summary" class="prog-summary"></div>
+        </section>
+
+        <div class="result-meta-bar">
+          <span id="progress-result-count">0 từ</span>
+          <span id="progress-loading" class="loading-pill hidden">Đang tải dữ liệu...</span>
+        </div>
+
+        <div id="progress-list" class="prog-list"></div>
+
+        <div id="progress-more-wrap" class="more-wrap hidden">
+          <button id="btn-progress-more" type="button" class="btn btn-ghost">Xem thêm</button>
+        </div>
+      </main>
+    </section>
+
+    <!-- ==================== MAN 3: QUIZ LAM BAI ==================== -->
+    <section id="screen-quiz" class="screen hidden">
+      <header class="quiz-topbar">
+        <button id="btn-quiz-back" type="button" class="btn btn-sm quiz-top-btn">← Thoát</button>
+        <div class="quiz-title-group">
+          <div id="quiz-deck-title" class="quiz-deck-title">Bài học</div>
+          <div id="quiz-counter" class="quiz-counter-pill">0 / 0</div>
+        </div>
+        <button id="btn-quiz-edit" type="button" class="btn btn-sm quiz-top-btn" title="Sửa từ (phím E)">Sửa</button>
+        <div class="quiz-progress-track">
+          <div id="quiz-progress-fill" class="quiz-progress-fill"></div>
+        </div>
+      </header>
+
+      <main class="container quiz-container">
+        <div id="quiz-play-area">
+          <!-- Banner ket qua noi phia tren, van cuon duoc dap an ben duoi -->
+          <aside id="quiz-result-banner" class="quiz-result-banner hidden" aria-live="polite">
+            <div class="banner-main">
+              <div id="quiz-banner-status" class="banner-status">Chính xác!</div>
+              <div id="quiz-banner-srs" class="banner-srs"></div>
+              <div id="quiz-banner-detail" class="banner-detail"></div>
+            </div>
+            <div class="banner-actions">
+              <button id="btn-quiz-banner-edit" type="button" class="btn btn-sm btn-banner-edit">Sửa từ</button>
+              <button id="btn-quiz-next" type="button" class="btn btn-sm btn-primary">Tiếp tục →</button>
+            </div>
+          </aside>
+
+          <section class="panel quiz-question-card">
+            <div class="quiz-badges">
+              <span id="quiz-lv-badge" class="lv-badge lv-0">Lv0</span>
+              <span id="quiz-cross-badge" class="badge badge-cross hidden"></span>
+            </div>
+
+            <!-- Giu nguyen nut phat SVG tron xanh cu -->
+            <button id="btn-quiz-speak" type="button" class="quiz-speak-btn" title="Nghe phát âm (phím R)" aria-label="Nghe phát âm">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </button>
+
+            <div id="quiz-q-main" class="quiz-q-main" title="Ấn giữ để phóng to"></div>
+            <div id="quiz-q-sub" class="quiz-q-sub" title="Ấn giữ để phóng to Kanji"></div>
+            <div class="quiz-hint-line">Ấn giữ chữ để phóng to • Phím 1–4 chọn • R nghe • E sửa</div>
+          </section>
+
+          <section id="quiz-options" class="quiz-options-grid" aria-label="Danh sách đáp án"></section>
+        </div>
+
+        <!-- Man tong ket cuoi phien -->
+        <section id="quiz-summary" class="panel quiz-summary hidden">
+          <h2 id="quiz-sum-title" class="sum-title">Hoàn thành phiên ôn</h2>
+          <div class="sum-kpi-grid">
+            <div class="kpi-item kpi-studied">
+              <span class="kpi-label">Chính xác</span>
+              <strong id="quiz-sum-accuracy" class="kpi-val">0%</strong>
+            </div>
+            <div class="kpi-item kpi-mastered">
+              <span class="kpi-label">Đúng</span>
+              <strong id="quiz-sum-correct" class="kpi-val txt-ok">0</strong>
+            </div>
+            <div class="kpi-item kpi-wrong">
+              <span class="kpi-label">Sai</span>
+              <strong id="quiz-sum-wrong" class="kpi-val txt-wrong">0</strong>
+            </div>
+          </div>
+          <div class="sum-actions">
+            <button id="btn-quiz-retry-wrong" type="button" class="btn btn-warn">Học lại từ sai</button>
+            <button id="btn-quiz-continue" type="button" class="btn btn-emerald">Học tiếp</button>
+            <button id="btn-quiz-done" type="button" class="btn btn-ghost">Về thư viện</button>
+          </div>
+          <h3 class="section-heading">Các từ cần chú ý</h3>
+          <div id="quiz-sum-wrong-list" class="sum-wrong-list"></div>
+        </section>
+      </main>
+
+      <!-- Lop phong to khi an giu -->
+      <div id="quiz-zoom-overlay" class="zoom-overlay hidden" aria-hidden="true">
+        <div class="zoom-card">
+          <div id="quiz-zoom-main" class="zoom-main"></div>
+          <div id="quiz-zoom-sub" class="zoom-sub"></div>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
   <!-- ==================== MODAL: SUA TU VUNG ==================== -->
   <div id="edit-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
     <div class="modal-backdrop"></div>
     <div class="modal-dialog">
       <div class="modal-header">
-        <h2 id="edit-modal-title">Sửa từ vựng</h2>
+        <div class="modal-title-wrap">
+          <h2 id="edit-modal-title">Sửa từ vựng</h2>
+          <div id="edit-meta" class="modal-meta"></div>
+        </div>
         <button id="btn-close-edit" type="button" class="btn-modal-close" aria-label="Đóng">×</button>
       </div>
       <div class="modal-body">
-        <div id="edit-meta" class="modal-meta"></div>
         <label class="field">
-          <span class="field-label">Mặt trước (dòng 1: kana, dòng 2: Kanji nếu có)</span>
+          <span class="field-label label-blue">Mặt trước (dòng 1: kana, dòng 2: Kanji nếu có)</span>
           <textarea id="edit-front" class="textarea" rows="3"></textarea>
         </label>
         <label class="field">
-          <span class="field-label">Mặt sau (nghĩa / ghi chú)</span>
-          <textarea id="edit-back" class="textarea" rows="3"></textarea>
+          <span class="field-label label-amber">Mặt sau (nghĩa / ghi chú)</span>
+          <textarea id="edit-back" class="textarea" rows="4"></textarea>
         </label>
         <p class="field-hint">Bản sửa sẽ lưu cục bộ ngay và gửi vào tab <code>WORD_EDITS</code> trên Google Sheets để script Python gộp về JSON.</p>
       </div>
@@ -272,15 +283,15 @@
   </div>
 
   <!-- ==================== MODAL: CAI DAT ==================== -->
-  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+  <div id="settings-modal" class="modal modal-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-backdrop"></div>
     <div class="modal-dialog modal-lg">
       <div class="modal-header">
-        <h2 id="settings-modal-title">Cài đặt</h2>
+        <h2 id="settings-modal-title">Cài đặt Cấu hình</h2>
         <button id="btn-close-settings" type="button" class="btn-modal-close" aria-label="Đóng">×</button>
       </div>
       <div class="modal-body settings-body">
-        <div class="settings-group">
+        <div class="settings-group group-quiz">
           <h3>Phiên ôn tập &amp; Trắc nghiệm</h3>
           <div class="settings-grid-2">
             <label class="field">
@@ -320,8 +331,8 @@
           </label>
         </div>
 
-        <div class="settings-group">
-          <h3>Giọng đọc TTS</h3>
+        <div class="settings-group group-tts">
+          <h3>Âm thanh &amp; Giọng đọc TTS</h3>
           <div class="settings-grid-2">
             <label class="field">
               <span class="field-label">Bộ phát âm</span>
@@ -336,45 +347,45 @@
               <input id="set-tts-rate" type="range" min="0.6" max="1.5" step="0.05" />
             </label>
           </div>
-          <button id="btn-test-tts" type="button" class="btn btn-sm btn-ghost">Nghe thử giọng Nhật</button>
+          <button id="btn-test-tts" type="button" class="btn btn-sm btn-audio-test">Nghe thử giọng Nhật</button>
         </div>
 
-        <div class="settings-group">
+        <div class="settings-group group-font">
           <div class="group-header-row">
             <h3>Cỡ chữ hiển thị</h3>
-            <button id="btn-reset-fonts" type="button" class="btn btn-sm btn-ghost">Mặc định</button>
+            <button id="btn-reset-fonts" type="button" class="btn btn-sm btn-ghost">↺ Mặc định</button>
           </div>
           <div class="settings-grid-2">
             <label class="field">
-              <span class="field-label">Câu hỏi dòng chính: <strong id="set-fs-q-main-val">44px</strong></span>
+              <span class="field-label label-blue">Câu hỏi dòng chính: <strong id="set-fs-q-main-val">44px</strong></span>
               <input id="set-fs-q-main" type="range" min="24" max="72" step="1" />
             </label>
             <label class="field">
-              <span class="field-label">Dòng phụ (Kanji): <strong id="set-fs-q-sub-val">28px</strong></span>
+              <span class="field-label label-green">Dòng phụ (Kanji): <strong id="set-fs-q-sub-val">28px</strong></span>
               <input id="set-fs-q-sub" type="range" min="16" max="48" step="1" />
             </label>
             <label class="field">
-              <span class="field-label">Đáp án trắc nghiệm: <strong id="set-fs-opt-main-val">16px</strong></span>
+              <span class="field-label label-orange">Đáp án trắc nghiệm: <strong id="set-fs-opt-main-val">16px</strong></span>
               <input id="set-fs-opt-main" type="range" min="13" max="28" step="1" />
             </label>
             <label class="field">
-              <span class="field-label">Nghĩa phụ / ghi chú: <strong id="set-fs-mean-note-val">14px</strong></span>
+              <span class="field-label label-amber">Nghĩa phụ / ghi chú: <strong id="set-fs-mean-note-val">14px</strong></span>
               <input id="set-fs-mean-note" type="range" min="11" max="24" step="1" />
             </label>
           </div>
         </div>
 
-        <div class="settings-group">
-          <h3>Đồng bộ Google Sheets (Code.gs)</h3>
+        <div class="settings-group group-sync">
+          <h3>Đồng bộ đám mây (Google Sheets)</h3>
           <label class="field">
-            <span class="field-label">URL Web App (/exec)</span>
+            <span class="field-label label-emerald">URL Web App (/exec)</span>
             <input id="set-sync-url" class="input" type="url" placeholder="Để trống để dùng URL mặc định" />
           </label>
           <label class="field">
-            <span class="field-label">Token bảo mật (nếu đặt SYNC_TOKEN trong Code.gs)</span>
-            <input id="set-sync-token" class="input" type="text" placeholder="Để trống nếu không dùng" />
+            <span class="field-label label-emerald">Token bảo mật (nếu đặt SYNC_TOKEN trong Code.gs)</span>
+            <input id="set-sync-token" class="input" type="password" autocomplete="off" placeholder="Để trống nếu không dùng" />
           </label>
-          <label class="toggle-chip">
+          <label class="toggle-chip toggle-emerald">
             <input id="set-auto-sync" type="checkbox" />
             <span>Tự động đồng bộ khi học xong và mở trang</span>
           </label>
@@ -382,12 +393,12 @@
           <div class="btn-row">
             <button id="btn-sync-save" type="button" class="btn btn-sm btn-ghost">Lưu URL</button>
             <button id="btn-sync-ping" type="button" class="btn btn-sm btn-ghost">Kiểm tra</button>
-            <button id="btn-sync-pull" type="button" class="btn btn-sm btn-primary">Kéo toàn bộ</button>
+            <button id="btn-sync-pull" type="button" class="btn btn-sm btn-emerald">Kéo toàn bộ</button>
             <button id="btn-sync-push" type="button" class="btn btn-sm btn-warn">Đẩy toàn bộ</button>
           </div>
         </div>
 
-        <div class="settings-group">
+        <div class="settings-group group-backup">
           <h3>Sao lưu &amp; Dữ liệu cục bộ</h3>
           <div class="btn-row">
             <button id="btn-export-backup" type="button" class="btn btn-sm btn-ghost">Xuất JSON sao lưu</button>
@@ -404,11 +415,14 @@
   </div>
 
   <!-- ==================== MODAL: NHAP BAI MOI ==================== -->
-  <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+  <div id="import-modal" class="modal modal-import hidden" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
     <div class="modal-backdrop"></div>
     <div class="modal-dialog modal-lg">
       <div class="modal-header">
-        <h2 id="import-modal-title">Nhập bài học mới</h2>
+        <div class="modal-title-wrap">
+          <h2 id="import-modal-title">Nhập bài học mới</h2>
+          <span class="modal-meta">Dán từ Knowt, Quizlet hoặc chọn file .json / .txt</span>
+        </div>
         <button id="btn-close-import" type="button" class="btn-modal-close" aria-label="Đóng">×</button>
       </div>
       <div class="modal-body">
@@ -439,13 +453,13 @@
         </div>
         <label class="field">
           <span class="field-label">Nội dung dán vào</span>
-          <textarea id="import-textarea" class="textarea" rows="8" placeholder="Quizlet: こんにちは++xin chào**ありがとう++cảm ơn&#10;Knowt: こんにちは[Tab]xin chào"></textarea>
+          <textarea id="import-textarea" class="textarea import-textarea" rows="8" placeholder="Quizlet: こんにちは++xin chào**ありがとう++cảm ơn&#10;Knowt: こんにちは[Tab]xin chào"></textarea>
         </label>
         <div id="import-preview" class="import-preview">Chưa có dữ liệu.</div>
       </div>
       <div class="modal-footer">
         <button id="btn-import-cancel" type="button" class="btn btn-ghost">Hủy</button>
-        <button id="btn-import-submit" type="button" class="btn btn-primary">Tạo bài học</button>
+        <button id="btn-import-submit" type="button" class="btn btn-indigo">Tạo bài học</button>
       </div>
     </div>
   </div>
@@ -458,6 +472,6 @@
   <script src="js04_audio_edit.js"></script>
   <script src="js05_lobby_progress.js"></script>
   <script src="js06_quiz.js"></script>
-  <script src="js07_main.js"></script>
+  <script src="js07_settings_import_init.js"></script>
 </body>
 </html>

@@ -23,8 +23,7 @@
     STORAGE_KEY: "knowt_web_srs_state_v1",
     BACKUP_SCHEMA: 5,
     CODE_GS_SCHEMA: 1,
-    DEFAULT_SYNC_URL:
-      "https://script.google.com/macros/s/AKfycby2SQ_gT1H2tQe7Li2wqxlNyZemzbrb0TczzHDJTs7w2tFi8aY3e3pPQaXRDBkJmJE/exec",
+    DEFAULT_SYNC_URL: "https://script.google.com/macros/s/AKfycby2SQ_gT1H2tQe7Li2wqxlNyZemzbrb0TczzHDJTs7w2tFi8aY3e3pPQaXRDBkJmJE/exec",
     SYNC_TOKEN: "",
     SYNC_TIMEOUT_MS: 25000,
     MAX_INTERVAL_DAYS: 365,
