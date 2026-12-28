@@ -1,17 +1,17 @@
 // File tự động sinh bởi code_python_tudongcapnhat_baihoc.py
 window.DECK_INDEX = {
-  "generatedAt": 1798463962,
-  "generatedAtIso": "2026-12-28T13:19:22Z",
+  "generatedAt": 1798464177,
+  "generatedAtIso": "2026-12-28T13:22:57Z",
   "totalDecks": 27,
   "decks": [
     {
-      "id": "bai_moi1",
-      "name": "bai moi1",
-      "title": "bai moi1",
+      "id": "ba1",
+      "name": "ba1",
+      "title": "ba1",
       "folder": "",
-      "path": "data/bai_moi1.json",
-      "relPath": "bai_moi1.json",
-      "file": "bai_moi1.json",
+      "path": "data/ba1.json",
+      "relPath": "ba1.json",
+      "file": "ba1.json",
       "count": 5,
       "updatedAt": 1798463950,
       "hash": "9b911437",
