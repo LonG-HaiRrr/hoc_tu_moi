@@ -4,7 +4,8 @@
  * - Tron cheo crossCount (CHI lay tu da hoc den han tu bai khac, khong lay Lv0)
  * - Luoi dap an 2x2 nhan A/B/C/D, 1 nut loa lon o tren (khong co loa duoi), nut Cai dat ngay trong Quiz
  * - Tach dong 1 / dong phu 2+ kem huy hieu ••• va an giu 360ms phong to/thu nho dong phu (khong bam nham)
- * - Banner ket qua noi phia tren van cuon duoc dap an; cham dap an dung cung qua the
+ * - Banner ket qua sieu gon 1 dong (an dap an ca khi dung & sai, chi hien chuyen level + thoi gian on lai)
+ * - Tra loi sai se xep xuong cuoi vong hien tai de lam lai (van giu san toi thieu Lv1 qua js02_srs.js)
  * - An giu dong chinh / dong phu (kanji) de phong to (#quiz-zoom-overlay)
  * - Ho tro sua tu ngay trong luc lam bai, tu dong dong bo cuoi phien & phim tat 1-4 / Space / R / E
  */
@@ -25,7 +26,7 @@
     active: false,
     modeTitle: "",
     origin: null, // { type: "deck"|"folder"|"global"|"custom", ... }
-    queue: [], // [{ deckId, deckName, card, isCrossDeck, direction }]
+    queue: [], // [{ deckId, deckName, card, isCrossDeck, direction, isRetry? }]
     index: 0,
     answered: false,
     lastResult: null, // { isCorrect, chosenIdx, correctIdx, prevProg, nextProg }
@@ -310,6 +311,7 @@
         card: it.card,
         isCrossDeck: Boolean(it.isCrossDeck),
         direction: pickDirection(),
+        isRetry: false,
       }));
       state.index = 0;
       state.answered = false;
@@ -671,14 +673,20 @@
       els.qSub.textContent = q.sub;
       els.qSub.classList.toggle("hidden", !q.sub);
     }
+    // Luon xoa & an phan dap an chi tiet tren banner dropdown (ca dung & sai)
     if (els.bannerDetail) {
-      const lines = [
-        (item.card.displayMain || "") +
-          (item.card.displaySub ? " (" + item.card.displaySub + ")" : ""),
-        item.card.back || "",
-      ];
-      if (item.card.note) lines.push("Ghi chú: " + item.card.note);
-      els.bannerDetail.textContent = lines.filter(Boolean).join(" • ");
+      els.bannerDetail.textContent = "";
+      els.bannerDetail.classList.add("hidden");
+    }
+  }
+
+  function updateCounterAndProgress(els) {
+    if (els.counterEl) {
+      els.counterEl.textContent = state.index + 1 + " / " + state.queue.length;
+    }
+    if (els.progressFill) {
+      const pct = Math.round((state.index / Math.max(1, state.queue.length)) * 100);
+      els.progressFill.style.width = pct + "%";
     }
   }
 
@@ -702,13 +710,8 @@
     state.currentOptions = buildOptions(item);
 
     if (els.titleEl) els.titleEl.textContent = state.modeTitle;
-    if (els.counterEl) {
-      els.counterEl.textContent = state.index + 1 + " / " + state.queue.length;
-    }
-    if (els.progressFill) {
-      const pct = Math.round((state.index / Math.max(1, state.queue.length)) * 100);
-      els.progressFill.style.width = pct + "%";
-    }
+    updateCounterAndProgress(els);
+
     if (els.badgeCross) {
       els.badgeCross.classList.toggle("hidden", !item.isCrossDeck);
       els.badgeCross.textContent = item.isCrossDeck
@@ -723,6 +726,17 @@
     if (els.banner) {
       els.banner.classList.add("hidden");
       els.banner.classList.remove("is-correct", "is-wrong");
+    }
+    if (els.bannerStatus) {
+      els.bannerStatus.textContent = "";
+      els.bannerStatus.classList.add("hidden");
+    }
+    if (els.bannerDetail) {
+      els.bannerDetail.textContent = "";
+      els.bannerDetail.classList.add("hidden");
+    }
+    if (els.btnBannerEdit) {
+      els.btnBannerEdit.classList.add("hidden");
     }
 
     renderQuestionTextOnly();
@@ -768,11 +782,26 @@
       state.stats.correct += 1;
     } else {
       state.stats.wrong += 1;
-      state.stats.wrongItems.push({
+      const alreadyInWrong = state.stats.wrongItems.some(
+        (w) => w.deckId === item.deckId && w.card.key === item.card.key
+      );
+      if (!alreadyInWrong) {
+        state.stats.wrongItems.push({
+          deckId: item.deckId,
+          deckName: item.deckName,
+          card: item.card,
+        });
+      }
+      // Xep the tra loi sai xuong cuoi vong hien tai de lam lai
+      state.queue.push({
         deckId: item.deckId,
         deckName: item.deckName,
         card: item.card,
+        isCrossDeck: Boolean(item.isCrossDeck),
+        direction: item.direction,
+        isRetry: true,
       });
+      updateCounterAndProgress(els);
     }
 
     if (els.badgeLevel) {
@@ -794,22 +823,32 @@
       });
     }
 
+    // Banner toi gian 1 dong: chi hien level chuyen + thoi gian on tap tiep theo, khong hien dap an
     if (els.banner) {
       els.banner.classList.remove("hidden", "is-correct", "is-wrong");
       els.banner.classList.add(isCorrect ? "is-correct" : "is-wrong");
     }
     if (els.bannerStatus) {
-      els.bannerStatus.textContent = isCorrect
-        ? "Chính xác!"
-        : "Chưa đúng — chạm đáp án đúng hoặc Tiếp tục";
+      els.bannerStatus.textContent = "";
+      els.bannerStatus.classList.add("hidden");
+    }
+    if (els.bannerDetail) {
+      els.bannerDetail.textContent = "";
+      els.bannerDetail.classList.add("hidden");
+    }
+    if (els.btnBannerEdit) {
+      els.btnBannerEdit.classList.add("hidden");
     }
     if (els.bannerSrs) {
-      els.bannerSrs.textContent =
+      const transitionText =
         srs.getLevelLabel(prevProg) +
         " → " +
         srs.getLevelLabel(nextProg) +
-        " • Hẹn lại sau " +
+        " • Sau " +
         srs.formatIntervalShort(nextProg.interval);
+      els.bannerSrs.textContent = isCorrect
+        ? transitionText
+        : transitionText + " • Cuối vòng";
     }
     renderQuestionTextOnly();
 
@@ -819,7 +858,7 @@
       speakCurrentPrompt(true);
     }
 
-    // Tu dong qua the chi khi tra loi dung (sai giu banner de xem nghia)
+    // Tu dong qua the chi khi tra loi dung (sai giu banner de xem dap an xanh o luoi duoi)
     if (isCorrect && settings.autoNext) {
       clearAutoNext();
       const delay = utils.clamp(settings.autoNextDelayMs || 900, 300, 4000);
