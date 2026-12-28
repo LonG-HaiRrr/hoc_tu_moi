@@ -30,7 +30,7 @@
     MAX_INTERVAL_DAYS: 365,
     APP_TITLE: "Listen & Learn",
     LOGO_PATH: "logo_trangchu.png",
-    GITHUB_URL: "https://github.com/longhairrr/hoc_tu_moi",
+    GITHUB_URL: "https://github.com/LonG-HaiRrr/hoc_tu_moi",
     LEVELS,
     LEARNED_LEVELS,
     SESSION_SIZES,
