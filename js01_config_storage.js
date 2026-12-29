@@ -46,7 +46,7 @@
       fsQMain: [24, 72],
       fsQSub: [16, 48],
       fsOptMain: [13, 28],
-      fsMeanNote: [11, 24],
+      fsMeanNote: [2, 24],
     },
   };
 
