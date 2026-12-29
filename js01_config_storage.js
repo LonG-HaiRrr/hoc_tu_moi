@@ -1,10 +1,10 @@
 /*
  * js01_config_storage.js
- * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, giới hạn SRS)
+ * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, bảng font, giới hạn SRS)
  * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, lọc URL)
- * - normalize (chuẩn hóa settings, progress đúng 10 trường Code.gs, wordEdits, customDecks)
+ * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold, progress đúng 10 trường Code.gs, wordEdits, customDecks)
  * - storage (loadState, saveState, dirtyDecks, backup/export, luôn lấy trực tiếp DEFAULT_SYNC_URL)
- * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ, chuyển màn hình, modal, hiện URL mặc định)
+ * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ + font/độ đậm dòng 1 & 2, chuyển màn hình, modal, hiện URL mặc định)
  */
 (function () {
   "use strict";
@@ -17,6 +17,26 @@
   const QUIZ_MODES = ["ja_to_vi", "vi_to_ja", "mixed"];
   const SORT_MODES = ["due_first", "name_asc", "progress_asc", "new_first"];
   const ESCAPED_NL_RE = /\\r\\n|\\r|\\n/g;
+
+  const FONT_FAMILIES = {
+    system:
+      'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", Arial, sans-serif',
+    noto_sans_jp:
+      '"Noto Sans JP", system-ui, -apple-system, "Segoe UI", Arial, sans-serif',
+    noto_serif_jp:
+      '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif',
+    m_plus_rounded:
+      '"M PLUS Rounded 1c", "Noto Sans JP", system-ui, sans-serif',
+    biz_udpgothic:
+      '"BIZ UDPGothic", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif',
+    klee_one:
+      '"Klee One", "Noto Serif JP", "Yu Mincho", serif',
+    system_serif:
+      '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", Georgia, "Times New Roman", serif',
+    monospace:
+      'ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+  };
+  const FONT_KEYS = Object.keys(FONT_FAMILIES);
 
   const CFG = {
     // Khóa localStorage giữ nguyên như bản cũ
@@ -36,11 +56,17 @@
     SESSION_SIZES,
     QUIZ_MODES,
     SORT_MODES,
+    FONT_FAMILIES,
+    FONT_KEYS,
     FONT_DEFAULTS: {
       fsQMain: 44,
       fsQSub: 28,
       fsOptMain: 16,
       fsMeanNote: 14,
+      fontQMain: "system",
+      fontQSub: "system",
+      boldQMain: true,
+      boldQSub: false,
     },
     FONT_LIMITS: {
       fsQMain: [24, 72],
@@ -167,6 +193,7 @@
       crossCount: 4,
       shuffleOptions: true,
       autoPlayAudio: true,
+      autoPlayDelayMs: 0,
       autoNext: true,
       autoNextDelayMs: 900,
       ttsRate: 1.0,
@@ -178,6 +205,10 @@
       fsQSub: CFG.FONT_DEFAULTS.fsQSub,
       fsOptMain: CFG.FONT_DEFAULTS.fsOptMain,
       fsMeanNote: CFG.FONT_DEFAULTS.fsMeanNote,
+      fontQMain: CFG.FONT_DEFAULTS.fontQMain,
+      fontQSub: CFG.FONT_DEFAULTS.fontQSub,
+      boldQMain: CFG.FONT_DEFAULTS.boldQMain,
+      boldQSub: CFG.FONT_DEFAULTS.boldQSub,
       sortMode: "due_first",
     };
   }
@@ -233,6 +264,14 @@
       src.autoPlayAudio !== undefined ? src.autoPlayAudio : src.autoSpeak;
     base.autoPlayAudio =
       rawAutoPlay !== undefined ? Boolean(rawAutoPlay) : base.autoPlayAudio;
+
+    const rawAutoPlayDelay =
+      src.autoPlayDelayMs !== undefined &&
+      src.autoPlayDelayMs !== null &&
+      src.autoPlayDelayMs !== ""
+        ? src.autoPlayDelayMs
+        : base.autoPlayDelayMs;
+    base.autoPlayDelayMs = Math.round(utils.clamp(rawAutoPlayDelay, 0, 10000));
 
     base.autoNext =
       src.autoNext !== undefined ? Boolean(src.autoNext) : base.autoNext;
@@ -292,6 +331,17 @@
         CFG.FONT_LIMITS.fsMeanNote[1]
       )
     );
+
+    base.fontQMain = FONT_KEYS.includes(src.fontQMain)
+      ? src.fontQMain
+      : base.fontQMain;
+    base.fontQSub = FONT_KEYS.includes(src.fontQSub)
+      ? src.fontQSub
+      : base.fontQSub;
+    base.boldQMain =
+      src.boldQMain !== undefined ? Boolean(src.boldQMain) : base.boldQMain;
+    base.boldQSub =
+      src.boldQSub !== undefined ? Boolean(src.boldQSub) : base.boldQSub;
 
     base.sortMode = SORT_MODES.includes(src.sortMode)
       ? src.sortMode
@@ -866,6 +916,16 @@
       root.style.setProperty("--fs-q-sub", s.fsQSub + "px");
       root.style.setProperty("--fs-opt-main", s.fsOptMain + "px");
       root.style.setProperty("--fs-mean-note", s.fsMeanNote + "px");
+      root.style.setProperty(
+        "--font-q-main",
+        FONT_FAMILIES[s.fontQMain] || FONT_FAMILIES.system
+      );
+      root.style.setProperty(
+        "--font-q-sub",
+        FONT_FAMILIES[s.fontQSub] || FONT_FAMILIES.system
+      );
+      root.style.setProperty("--fw-q-main", s.boldQMain ? "800" : "400");
+      root.style.setProperty("--fw-q-sub", s.boldQSub ? "700" : "400");
     },
 
     showScreen(screenId) {

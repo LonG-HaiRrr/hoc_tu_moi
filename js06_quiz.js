@@ -8,6 +8,7 @@
  * - Tra loi sai se xep xuong cuoi vong hien tai de lam lai (van giu san toi thieu Lv1 qua js02_srs.js)
  * - An giu dong chinh / dong phu (kanji) de phong to (#quiz-zoom-overlay)
  * - Ho tro sua tu ngay trong luc lam bai, tu dong dong bo cuoi phien & phim tat 1-4 / Space / R / E
+ * - Ho tro do tre tu phat am (autoPlayDelayMs: 0 - 10000ms) va tu huy timer khi thao tac som
  */
 (function () {
   "use strict";
@@ -34,6 +35,7 @@
     stats: { correct: 0, wrong: 0, wrongItems: [] },
     poolCards: [], // card pool de tao dap an nhieu
     autoNextTimer: null,
+    autoPlayTimer: null,
     holdTimer: null,
     holdStart: null,
     zoomActive: false,
@@ -98,6 +100,38 @@
       clearTimeout(state.autoNextTimer);
       state.autoNextTimer = null;
     }
+  }
+
+  function clearAutoPlay() {
+    if (state.autoPlayTimer) {
+      clearTimeout(state.autoPlayTimer);
+      state.autoPlayTimer = null;
+    }
+  }
+
+  function scheduleAutoPlay(forceJapanese) {
+    clearAutoPlay();
+    const settings = App.storage.getState().settings;
+    if (!settings.autoPlayAudio) return;
+
+    const delay = Math.round(utils.clamp(settings.autoPlayDelayMs || 0, 0, 10000));
+    if (delay <= 0) {
+      speakCurrentPrompt(forceJapanese);
+      return;
+    }
+
+    const expectedIdx = state.index;
+    const expectedItem = state.queue[state.index];
+    const expectedAnswered = state.answered;
+
+    state.autoPlayTimer = setTimeout(() => {
+      state.autoPlayTimer = null;
+      if (!state.active) return;
+      if (state.index !== expectedIdx || state.queue[state.index] !== expectedItem) return;
+      if (state.answered !== expectedAnswered) return;
+      if (ui.getTopOpenModal()) return;
+      speakCurrentPrompt(forceJapanese);
+    }, delay);
   }
 
   function clearHoldTimer() {
@@ -692,6 +726,7 @@
 
   function renderCurrentQuestion() {
     clearAutoNext();
+    clearAutoPlay();
     cancelOptionHold();
     state.suppressOptClickUntil = 0;
     hideZoomOverlay();
@@ -745,9 +780,7 @@
       els.optionsWrap.innerHTML = renderOptionsHtml();
     }
 
-    if (App.storage.getState().settings.autoPlayAudio) {
-      speakCurrentPrompt(false);
-    }
+    scheduleAutoPlay(false);
   }
 
   function selectOption(optIdx) {
@@ -767,6 +800,7 @@
     const chosen = state.currentOptions[optIdx];
     if (!chosen) return;
 
+    clearAutoPlay();
     App.audio.unlockAudio();
     const isCorrect = Boolean(chosen.isCorrect);
     const correctIdx = state.currentOptions.findIndex((o) => o.isCorrect);
@@ -872,6 +906,7 @@
 
   function nextQuestion() {
     clearAutoNext();
+    clearAutoPlay();
     hideZoomOverlay();
     if (!state.active) return;
     if (!state.answered) return;
@@ -881,6 +916,7 @@
 
   function showSummary() {
     clearAutoNext();
+    clearAutoPlay();
     cancelOptionHold();
     hideZoomOverlay();
     flushSyncIfDirty();
@@ -945,6 +981,7 @@
 
   function exitQuiz() {
     clearAutoNext();
+    clearAutoPlay();
     cancelOptionHold();
     hideZoomOverlay();
     App.audio.stop();
@@ -958,6 +995,7 @@
     const item = state.queue[state.index];
     if (!item) return;
     clearAutoNext();
+    clearAutoPlay();
     App.edit.openEditModal(item.deckId, item.card, () => {
       renderQuestionTextOnly();
       const els = getEls();
@@ -1054,6 +1092,7 @@
     }
     if (key === "r" || key === "R") {
       ev.preventDefault();
+      clearAutoPlay();
       speakCurrentPrompt(false);
       return;
     }
@@ -1078,6 +1117,7 @@
     if (els.btnSettings) {
       els.btnSettings.addEventListener("click", () => {
         clearAutoNext();
+        clearAutoPlay();
         ui.openModal("settings-modal");
       });
     }
@@ -1085,6 +1125,7 @@
     if (els.btnBannerNext) els.btnBannerNext.addEventListener("click", nextQuestion);
     if (els.btnSpeak) {
       els.btnSpeak.addEventListener("click", () => {
+        clearAutoPlay();
         App.audio.unlockAudio();
         speakCurrentPrompt(false);
       });

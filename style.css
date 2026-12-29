@@ -1,4 +1,4 @@
-  /* style.css â€” Listen & Learn v9 (Cap nhat giao dien Modal Nhap du lieu) */
+  /* style.css — Listen & Learn v12 (Ho tro doi font & in dam cau hoi dong 1, 2) */
 
   :root {
     --bg: #000000;
@@ -28,6 +28,13 @@
     --fs-q-sub: 28px;
     --fs-opt-main: 18px;
     --fs-mean-note: 13px;
+
+    --font-q-main: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP",
+      "Hiragino Sans", "Yu Gothic UI", Arial, sans-serif;
+    --font-q-sub: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP",
+      "Hiragino Sans", "Yu Gothic UI", Arial, sans-serif;
+    --fw-q-main: 800;
+    --fw-q-sub: 400;
 
     --radius: 16px;
     --radius-sm: 11px;
@@ -725,7 +732,6 @@
 
   .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 
-  
   .folder-card .card-top { cursor: pointer; }
   .card-title-wrap { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .folder-card .card-title-wrap { flex-direction: row; align-items: center; gap: 7px; }
@@ -764,7 +770,7 @@
   .badge-cross { background: rgba(168, 85, 247, 0.2); border: 1px solid rgba(192, 132, 252, 0.55); color: #e9d5ff; }
 
   .card-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 0.78rem; color: var(--text-muted); }
-  .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; cursor: default;}
+  .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; cursor: default; }
 
   .empty-box {
     background: var(--bg-elev);
@@ -1061,14 +1067,17 @@
   }
 
   .quiz-q-main {
+    font-family: var(--font-q-main);
     font-size: var(--fs-q-main);
-    font-weight: 800;
+    font-weight: var(--fw-q-main);
     line-height: 1.2;
     color: #ffffff;
   }
 
   .quiz-q-sub {
+    font-family: var(--font-q-sub);
     font-size: var(--fs-q-sub);
+    font-weight: var(--fw-q-sub);
     color: #d4d4d8;
     line-height: 1.25;
     margin-top: 6px;
@@ -1512,6 +1521,9 @@
     font-weight: 700;
     color: #ffffff;
   }
+
+  .setting-switch-text.label-blue { color: #60a5fa; }
+  .setting-switch-text.label-green { color: #4ade80; }
 
   .sync-status-box {
     font-size: 0.78rem;
@@ -2054,187 +2066,189 @@
   }
 
   @media (max-width: 1200px) {
-  :root {
-    --quiz-topbar-h: 34px;
-  }
+    :root {
+      --quiz-topbar-h: 34px;
+    }
 
-  .brand-sub {
-    display: none;
-  }
+    .brand-sub {
+      display: none;
+    }
 
-  /* Thanh header ghim tren cung: giam con 0.6 bang kich thuoc that */
-  .app-header {
-    gap: 5px 7px;
-    padding: max(6px, env(safe-area-inset-top)) 8px 6px;
-  }
+    /* Thanh header ghim tren cung: giam con 0.6 bang kich thuoc that */
+    .app-header {
+      gap: 5px 7px;
+      padding: max(6px, env(safe-area-inset-top)) 8px 6px;
+    }
 
-  .header-left {
-    gap: 6px;
-  }
+    .header-left {
+      gap: 6px;
+    }
 
-  .brand {
-    gap: 6px;
-  }
+    .brand {
+      gap: 6px;
+    }
 
-  .brand-logo {
-    max-height: 26px;
-    max-width: 108px;
-  }
+    .brand-logo {
+      max-height: 26px;
+      max-width: 108px;
+    }
 
-  .brand-title {
-    font-size: 0.65rem;
-  }
+    .brand-title {
+      font-size: 0.65rem;
+    }
 
-  .page-title {
-    font-size: 0.62rem;
-  }
+    .page-title {
+      font-size: 0.62rem;
+    }
 
-  .page-sub {
-    font-size: 0.45rem;
-  }
+    .page-sub {
+      font-size: 0.45rem;
+    }
 
-  .header-actions {
-    gap: 4px;
-  }
+    .header-actions {
+      gap: 4px;
+    }
 
-  .header-actions .btn,
-  .header-actions .btn-sm,
-  .header-left .btn-sm {
-    padding: 3.5px 6.5px;
-    font-size: 0.88rem;
-    gap: 3px;
-    border-radius: 6px;
-  }
+    .header-actions .btn,
+    .header-actions .btn-sm,
+    .header-left .btn-sm {
+      padding: 3.5px 6.5px;
+      font-size: 0.88rem;
+      gap: 3px;
+      border-radius: 6px;
+    }
 
-  .header-actions .btn-pill-sync,
-  .header-actions .btn-pill-progress,
-  .header-actions .btn-pill-import,
-  .header-actions .btn-pill-settings,
-  .header-left .btn-pill-settings {
-    border-radius: 9999px;
-  }
+    .header-actions .btn-pill-sync,
+    .header-actions .btn-pill-progress,
+    .header-actions .btn-pill-import,
+    .header-actions .btn-pill-settings,
+    .header-left .btn-pill-settings {
+      border-radius: 9999px;
+    }
 
-  .header-actions .btn-pill-github {
-    width: 21px;
-    height: 21px;
-    padding: 0;
-    border-radius: 9999px;
-  }
+    .header-actions .btn-pill-github {
+      width: 21px;
+      height: 21px;
+      padding: 0;
+      border-radius: 9999px;
+    }
 
-  .header-actions .btn-pill-github svg {
-    width: 10px;
-    height: 10px;
-  }
+    .header-actions .btn-pill-github svg {
+      width: 10px;
+      height: 10px;
+    }
 
-  .header-actions .sync-dot {
-    width: 5px;
-    height: 5px;
-  }
+    .header-actions .sync-dot {
+      width: 5px;
+      height: 5px;
+    }
 
-  /* Thanh topbar ghim trong man Quiz: giam con 0.6 */
-  .quiz-topbar {
-    gap: 6px;
-    padding: max(6px, env(safe-area-inset-top)) 8px 6px;
-  }
+    /* Thanh topbar ghim trong man Quiz: giam con 0.6 */
+    .quiz-topbar {
+      gap: 6px;
+      padding: max(6px, env(safe-area-inset-top)) 8px 6px;
+    }
 
-  .quiz-top-icon-btn {
-    width: 21px;
-    height: 21px;
-    font-size: 9px;
-  }
+    .quiz-top-icon-btn {
+      width: 21px;
+      height: 21px;
+      font-size: 9px;
+    }
 
-  .quiz-progress-track {
-    height: 5px;
-    min-width: 28px;
-  }
+    .quiz-progress-track {
+      height: 5px;
+      min-width: 28px;
+    }
 
-  .quiz-top-right {
-    gap: 4px;
-  }
+    .quiz-top-right {
+      gap: 4px;
+    }
 
-  .quiz-counter-pill {
-    font-size: 0.46rem;
-    padding: 3px 6px;
-  }
+    .quiz-counter-pill {
+      font-size: 0.46rem;
+      padding: 3px 6px;
+    }
 
-  .quiz-result-banner {
-    top: calc(var(--quiz-topbar-h) + 4px);
-  }
+    .quiz-result-banner {
+      top: calc(var(--quiz-topbar-h) + 4px);
+    }
 
-  /* Khoi KPI: giam kich thuoc that xuong 50%, khong dung scale */
-  .kpi-panel {
-    padding: 6px 7px;
-    margin-bottom: 6px;
-    border-radius: 8px;
-  }
+    /* Khoi KPI: giam kich thuoc that xuong 50%, khong dung scale */
+    .kpi-panel {
+      padding: 6px 7px;
+      margin-bottom: 6px;
+      border-radius: 8px;
+    }
 
-  .kpi-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    margin-bottom: 5px;
-  }
+    .kpi-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px;
+      margin-bottom: 5px;
+    }
 
-  .kpi-item {
-    padding: 4px 5px;
-    border-radius: 6px;
-    gap: 1px;
-  }
+    .kpi-item {
+      padding: 4px 5px;
+      border-radius: 6px;
+      gap: 1px;
+    }
 
-  .kpi-label {
-    font-size: 0.42rem;
-    line-height: 1.2;
-  }
+    .kpi-label {
+      font-size: 0.42rem;
+      line-height: 1.2;
+    }
 
-  .kpi-val {
-    font-size: 0.64rem;
-    line-height: 1.15;
-  }
+    .kpi-val {
+      font-size: 0.64rem;
+      line-height: 1.15;
+    }
 
-  .kpi-panel .srs-bar {
-    height: 5px;
-  }
+    .kpi-panel .srs-bar {
+      height: 5px;
+    }
 
-  .kpi-panel .legend-row {
-    gap: 4px 8px;
-    margin: 4px 0 0;
-    font-size: 0.42rem;
-  }
+    .kpi-panel .legend-row {
+      gap: 4px 8px;
+      margin: 4px 0 0;
+      font-size: 0.42rem;
+    }
 
-  .kpi-panel .legend-item {
-    gap: 3px;
-  }
+    .kpi-panel .legend-item {
+      gap: 3px;
+    }
 
-  .kpi-panel .legend-item i {
-    width: 5px;
-    height: 5px;
-    border-radius: 2px;
-  }
+    .kpi-panel .legend-item i {
+      width: 5px;
+      height: 5px;
+      border-radius: 2px;
+    }
 
-  main.container.quiz-container{
-    padding: 0px;
-  }
-  section.quiz-card{
-    padding: 5px;
-  }
+    main.container.quiz-container {
+      padding: 0px;
+    }
 
-  .quiz-result-banner {
-  flex-wrap: nowrap;
-  gap: 8px;
-  padding: 0px;
-  margin-bottom: 6px;
-  border-radius: 10px;
-}
-.banner-main {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.banner-srs {
-  font-size: 0.8rem;
-  font-weight: 700;
-  margin-top: 0;
-}
+    section.quiz-card {
+      padding: 5px;
+    }
 
-}
+    .quiz-result-banner {
+      flex-wrap: nowrap;
+      gap: 8px;
+      padding: 0px;
+      margin-bottom: 6px;
+      border-radius: 10px;
+    }
+
+    .banner-main {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .banner-srs {
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-top: 0;
+    }
+  }
 
   @media (min-width: 760px) {
     .quiz-options-grid {
@@ -2308,73 +2322,70 @@
 
     /* ==================== THANH CHON 1 FILE (IMPORT MODAL) ==================== */
 
-  .import-file-bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: #1a1d2a;
-    border: 1px dashed #353952;
+    .import-file-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #1a1d2a;
+      border: 1px dashed #353952;
+    }
+
+    .import-btn-file {
+      height: 34px;
+      padding: 0 13px;
+      border-radius: 8px;
+      background: #2b3046;
+      border-color: #404665;
+      color: #f4f4f5;
+      font-weight: 700;
+    }
+
+    .import-btn-file:hover:not(:disabled) {
+      background: #363c57;
+      border-color: #616df5;
+    }
+
+    .import-file-label {
+      flex: 1 1 180px;
+      min-width: 0;
+      font-size: 0.84rem;
+      color: #9ca3af;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .import-file-label.has-file {
+      color: #6ee7b7;
+      font-weight: 600;
+    }
+
+    .import-file-clear {
+      appearance: none;
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 9999px;
+      background: #2f3348;
+      color: #cbd5e1;
+      font-size: 16px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .import-file-clear:hover {
+      background: #404663;
+      color: #ffffff;
+    }
   }
 
-  .import-btn-file {
-    height: 34px;
-    padding: 0 13px;
-    border-radius: 8px;
-    background: #2b3046;
-    border-color: #404665;
-    color: #f4f4f5;
-    font-weight: 700;
-  }
-
-  .import-btn-file:hover:not(:disabled) {
-    background: #363c57;
-    border-color: #616df5;
-  }
-
-  .import-file-label {
-    flex: 1 1 180px;
-    min-width: 0;
-    font-size: 0.84rem;
-    color: #9ca3af;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .import-file-label.has-file {
-    color: #6ee7b7;
-    font-weight: 600;
-  }
-
-  .import-file-clear {
-    appearance: none;
-    width: 26px;
-    height: 26px;
-    border: none;
-    border-radius: 9999px;
-    background: #2f3348;
-    color: #cbd5e1;
-    font-size: 16px;
-    line-height: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  .import-file-clear:hover {
-    background: #404663;
-    color: #ffffff;
-  }
-
- 
-
-  }
-
-   .quiz-options-heading-row, span.quiz-options-heading, span.quiz-hint-inline {
+  .quiz-options-heading-row, span.quiz-options-heading, span.quiz-hint-inline {
     display: none !important;
   }

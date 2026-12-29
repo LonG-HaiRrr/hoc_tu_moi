@@ -10,8 +10,8 @@
   <link rel="apple-touch-icon" id="app-touch-icon" href="logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&display=swap" />
-  <link rel="stylesheet" href="style.css?v=10" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Klee+One:wght@400;600&family=M+PLUS+Rounded+1c:wght@400;700;800&family=Noto+Sans+JP:wght@400;600;700;800&family=Noto+Serif+JP:wght@400;700&display=swap" />
+  <link rel="stylesheet" href="style.css?v=12" />
 </head>
 <body>
   <div id="app-shell">
@@ -406,6 +406,13 @@
             <span class="setting-switch-text">Tự phát âm khi sang thẻ</span>
             <input id="set-auto-play" type="checkbox" class="accent-blue-check" />
           </label>
+          <div class="field">
+            <div class="setting-range-head">
+              <label for="set-auto-play-delay" class="field-label">Độ trễ tự phát âm (0–10s)</label>
+              <strong id="set-auto-play-delay-val" class="val-sky">0s</strong>
+            </div>
+            <input id="set-auto-play-delay" type="range" min="0" max="10000" step="100" value="0" class="range-blue" />
+          </div>
           <button id="btn-test-tts" type="button" class="btn btn-sm btn-audio-test">Nghe thử giọng Nhật</button>
         </div>
 
@@ -429,7 +436,46 @@
               <input id="set-fs-mean-note" type="range" min="2" max="20" step="1" class="range-amber" />
             </label>
           </div>
-          <button id="btn-reset-fonts" type="button" class="btn btn-sm btn-ghost w-full">↺ Đặt lại cỡ chữ mặc định</button>
+          <div class="settings-grid-2">
+            <label class="field">
+              <span class="field-label label-blue">Font câu hỏi dòng 1</span>
+              <select id="set-font-q-main" class="select">
+                <option value="system">Mặc định hệ thống</option>
+                <option value="noto_sans_jp">Noto Sans JP</option>
+                <option value="noto_serif_jp">Noto Serif JP (có chân)</option>
+                <option value="m_plus_rounded">M PLUS Rounded 1c (bo tròn)</option>
+                <option value="biz_udpgothic">BIZ UDPGothic (rõ nét)</option>
+                <option value="klee_one">Klee One (viết tay nhẹ)</option>
+                <option value="system_serif">Serif hệ thống (Mincho)</option>
+                <option value="monospace">Monospace</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span class="field-label label-green">Font câu hỏi dòng 2</span>
+              <select id="set-font-q-sub" class="select">
+                <option value="system">Mặc định hệ thống</option>
+                <option value="noto_sans_jp">Noto Sans JP</option>
+                <option value="noto_serif_jp">Noto Serif JP (có chân)</option>
+                <option value="m_plus_rounded">M PLUS Rounded 1c (bo tròn)</option>
+                <option value="biz_udpgothic">BIZ UDPGothic (rõ nét)</option>
+                <option value="klee_one">Klee One (viết tay nhẹ)</option>
+                <option value="system_serif">Serif hệ thống (Mincho)</option>
+                <option value="monospace">Monospace</option>
+              </select>
+            </label>
+
+            <label class="setting-switch-row">
+              <span class="setting-switch-text label-blue">In đậm (Bold) dòng 1</span>
+              <input id="set-bold-q-main" type="checkbox" class="accent-blue-check" checked />
+            </label>
+
+            <label class="setting-switch-row">
+              <span class="setting-switch-text label-green">In đậm (Bold) dòng 2</span>
+              <input id="set-bold-q-sub" type="checkbox" class="accent-emerald-check" />
+            </label>
+          </div>
+          <button id="btn-reset-fonts" type="button" class="btn btn-sm btn-ghost w-full">↺ Đặt lại cỡ &amp; font chữ mặc định</button>
         </div>
 
       </div>
@@ -455,7 +501,7 @@
         <div class="import-inner">
           <div class="import-file-bar">
             <button id="btn-import-pick-file" type="button" class="btn btn-sm import-btn-file">Chọn file...</button>
-            <input id="import-file-input" type="file" accept=".json,.txt,.csv,.tsv,application/json,text/plain" class="hidden" />
+            <input id="import-file-input" type="file" accept=".json,.txt,.csv,.tsv,application/json,text/plain,text/csv,text/tab-separated-values" class="hidden" />
             <span id="import-file-label" class="import-file-label">Chưa chọn file (.json, .txt, .csv, .tsv)</span>
             <button id="btn-import-clear-file" type="button" class="import-file-clear hidden" aria-label="Bỏ chọn file" title="Bỏ chọn file">×</button>
           </div>
@@ -540,12 +586,12 @@
 
   <!-- Thu tu nap script bat buoc -->
   <script src="decks_index.js"></script>
-  <script src="js01_config_storage.js?v=2"></script>
+  <script src="js01_config_storage.js?v=4"></script>
   <script src="js02_srs.js"></script>
   <script src="js03_data_sync.js"></script>
   <script src="js04_audio_edit.js"></script>
   <script src="js05_lobby_progress.js"></script>
-  <script src="js06_quiz.js"></script>
-  <script src="js07_settings_import_init.js?v=12"></script>
+  <script src="js06_quiz.js?v=2"></script>
+  <script src="js07_settings_import_init.js?v=15"></script>
 </body>
 </html>

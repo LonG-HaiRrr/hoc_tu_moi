@@ -2,8 +2,10 @@
  * js07_settings_import_init.js
  * - Khoi dong toan bo ung dung & tu dong dong bo an toan (startup / online / visibilitychange)
  * - Giu dung ty le favicon 1:1 (logo.png -> fallback logo_trangchu.png)
- * - Dieu khien #settings-modal (che do hoi, thu nho dong phu 2+, SRS/Quiz, TTS, 4 thanh co chu, Google Sheets, backup/reset)
- * - Dieu khien #import-modal (chon 1 file .json/.txt/.csv/.tsv + keo-tha, radio phan cach tu/the + o Khac, tu nhan dien Quizlet/Tab/CSV/JSON, xem truoc truc tiep, Hoc thu khong luu, Luu file + tai .json)
+ * - Dieu khien #settings-modal (che do hoi, thu nho dong phu 2+, SRS/Quiz, TTS, do tre tu phat am 0-10s,
+ *   4 thanh co chu, doi font & in dam dong 1/2, Google Sheets, backup/reset)
+ * - Dieu khien #import-modal (chon 1 file .json/.txt/.csv/.tsv + keo-tha, radio phan cach tu/the + o Khac,
+ *   tu nhan dien Quizlet/Tab/CSV/TSV/JSON, xem truoc truc tiep, Hoc thu khong luu, Luu file + tai .json)
  * - Phim tat Escape dong modal tren cung
  */
 (function () {
@@ -21,7 +23,27 @@
   const _trialProgress = new Map();
   const importState = {
     userPickedDelimiter: false,
+    loadedFileIsJson: false,
   };
+
+  function stripBom(raw) {
+    return String(raw === null || raw === undefined ? "" : raw).replace(/^\uFEFF/, "");
+  }
+
+  function formatAutoPlayDelay(ms) {
+    const n = Math.round(utils.clamp(ms || 0, 0, 10000));
+    if (n <= 0) return "0s";
+    const sec = n / 1000;
+    if (Number.isInteger(sec)) return sec + "s";
+    return (n % 100 === 0 ? sec.toFixed(1) : sec.toFixed(2)) + "s";
+  }
+
+  function setSelectSafe(selectEl, value, fallback) {
+    if (!selectEl) return;
+    const wanted = String(value || fallback || "");
+    const ok = Array.from(selectEl.options).some((opt) => opt.value === wanted);
+    selectEl.value = ok ? wanted : fallback;
+  }
 
   /* ==================== TUY CHON GIAO DIEN & FAVICON ==================== */
 
@@ -102,9 +124,14 @@
 
     App.data.getCardProgress = function (deckId, cardOrKey) {
       if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
-        const key = typeof cardOrKey === "string" ? cardOrKey : cardOrKey.key;
+        const key =
+          typeof cardOrKey === "string"
+            ? cardOrKey
+            : cardOrKey && cardOrKey.key
+            ? cardOrKey.key
+            : "";
         const map = _trialProgress.get(deckId);
-        if (!map || !map[key]) return App.srs.emptyEntry();
+        if (!key || !map || !map[key]) return App.srs.emptyEntry();
         return App.srs.safeEntry(map[key]);
       }
       return origGet.call(this, deckId, cardOrKey);
@@ -112,7 +139,13 @@
 
     App.data.setCardProgress = function (deckId, cardOrKey, entry) {
       if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
-        const key = typeof cardOrKey === "string" ? cardOrKey : cardOrKey.key;
+        const key =
+          typeof cardOrKey === "string"
+            ? cardOrKey
+            : cardOrKey && cardOrKey.key
+            ? cardOrKey.key
+            : "";
+        if (!key) return App.srs.emptyEntry();
         let map = _trialProgress.get(deckId);
         if (!map) {
           map = {};
@@ -149,15 +182,16 @@
 
     App.data.revertEdit = function (deckId, card) {
       if (String(deckId || "").startsWith(TRIAL_PREFIX)) {
-        const lines = card.origFront
+        const origF = String(card.origFront || "");
+        const lines = origF
           .split("\n")
           .map((l) => l.trim())
           .filter(Boolean);
-        card.front = card.origFront;
-        card.back = card.origBack;
-        card.displayMain = lines[0] || card.origFront;
+        card.front = origF;
+        card.back = String(card.origBack || "");
+        card.displayMain = lines[0] || origF;
         card.displaySub = lines.slice(1).join(" • ");
-        card.speechText = card.displayMain || card.origFront;
+        card.speechText = card.displayMain || origF;
         card.isEdited = false;
         return Promise.resolve({ synced: false, trial: true });
       }
@@ -168,7 +202,7 @@
   /* ==================== PHAN TICH DU LIEU NHAP ==================== */
 
   function parseJsonDeckCards(rawText) {
-    const parsed = JSON.parse(rawText);
+    const parsed = JSON.parse(stripBom(rawText));
     let list = null;
     if (Array.isArray(parsed)) {
       list = parsed;
@@ -231,7 +265,18 @@
         f = utils.normalizeText(item.jp || "");
         b = utils.normalizeText(item.vi || "");
         if (extraKanji && f && !f.includes("\n")) f = f + "\n" + extraKanji;
+      } else {
+        // Du phong khop js03_data_sync.js: lay 2 truong chuoi dau tien khong phai metadata
+        const skipKeys = ["id", "key", "card_key", "note", "tag", "example", "hint"];
+        const strKeys = Object.keys(item).filter(
+          (k) => !skipKeys.includes(k) && typeof item[k] === "string"
+        );
+        if (strKeys.length >= 2) {
+          f = utils.normalizeText(item[strKeys[0]]);
+          b = utils.normalizeText(item[strKeys[1]]);
+        }
       }
+
       if (f && b) out.push({ front: f, back: b });
     });
     return out;
@@ -246,7 +291,8 @@
 
   function parseDelimitedCards(text, cardSep, termSep) {
     if (!termSep) return [];
-    const chunks = cardSep ? text.split(cardSep) : text.split("\n");
+    const cleanText = stripBom(text);
+    const chunks = cardSep ? cleanText.split(cardSep) : cleanText.split("\n");
     const out = [];
     chunks.forEach((rawChunk) => {
       if (!rawChunk || !rawChunk.trim()) return;
@@ -262,7 +308,7 @@
   }
 
   function parseKnowtText(text) {
-    const lines = text.split("\n");
+    const lines = stripBom(text).split("\n");
     const out = [];
     lines.forEach((rawLine) => {
       const line = rawLine.trim();
@@ -288,21 +334,36 @@
   }
 
   function parseImportText(rawText, modeOrOpts) {
-    const text = String(rawText || "")
+    const text = stripBom(rawText)
       .replace(/\r\n/g, "\n")
       .replace(/\r/g, "\n");
     const trimmed = text.trim();
     if (!trimmed) return { cards: [], detected: "empty", error: "" };
 
     if (modeOrOpts && typeof modeOrOpts === "object") {
-      if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+      const forceJson = Boolean(modeOrOpts.forceJson);
+      if (forceJson || trimmed.startsWith("[") || trimmed.startsWith("{")) {
         try {
           const jsonCards = parseJsonDeckCards(trimmed);
           if (jsonCards.length > 0) {
             return { cards: jsonCards, detected: "JSON", error: "" };
           }
+          if (forceJson) {
+            return {
+              cards: [],
+              detected: "JSON",
+              error: "File JSON không có thẻ hợp lệ.",
+            };
+          }
         } catch (_err) {
-          // Tiep tuc tach theo ky tu phan cach nguoi dung chon
+          if (forceJson) {
+            return {
+              cards: [],
+              detected: "JSON lỗi cú pháp",
+              error: "File JSON lỗi cú pháp.",
+            };
+          }
+          // Tiep tuc tach theo ky tu phan cach (vd: the bat dau bang [えきに]...)
         }
       }
 
@@ -359,7 +420,10 @@
 
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
       try {
-        return { cards: parseJsonDeckCards(trimmed), detected: "JSON", error: "" };
+        const jsonCards = parseJsonDeckCards(trimmed);
+        if (jsonCards.length > 0) {
+          return { cards: jsonCards, detected: "JSON", error: "" };
+        }
       } catch (_err) {
         // Tiep tuc thu dinh dang van ban
       }
@@ -400,6 +464,8 @@
       crossCountVal: document.getElementById("set-cross-count-val"),
       shuffleOptions: document.getElementById("set-shuffle-options"),
       autoPlay: document.getElementById("set-auto-play"),
+      autoPlayDelay: document.getElementById("set-auto-play-delay"),
+      autoPlayDelayVal: document.getElementById("set-auto-play-delay-val"),
       autoNext: document.getElementById("set-auto-next"),
       autoNextDelay: document.getElementById("set-auto-next-delay"),
       autoNextDelayVal: document.getElementById("set-auto-next-delay-val"),
@@ -415,6 +481,10 @@
       fsOptMainVal: document.getElementById("set-fs-opt-main-val"),
       fsMeanNote: document.getElementById("set-fs-mean-note"),
       fsMeanNoteVal: document.getElementById("set-fs-mean-note-val"),
+      fontQMain: document.getElementById("set-font-q-main"),
+      fontQSub: document.getElementById("set-font-q-sub"),
+      boldQMain: document.getElementById("set-bold-q-main"),
+      boldQSub: document.getElementById("set-bold-q-sub"),
       btnResetFonts: document.getElementById("btn-reset-fonts"),
       syncUrl: document.getElementById("set-sync-url"),
       syncToken: document.getElementById("set-sync-token"),
@@ -441,7 +511,12 @@
       els.syncStatusText.textContent = "Chưa có URL đồng bộ.";
       return;
     }
-    const modeNote = st.settings.syncUrl ? "URL riêng" : "URL mặc định từ cấu hình";
+    const urlInfo =
+      typeof App.storage.getEffectiveSyncUrlInfo === "function"
+        ? App.storage.getEffectiveSyncUrlInfo()
+        : { url: effUrl, source: "default" };
+    const modeNote =
+      urlInfo.source === "default" ? "URL mặc định từ cấu hình" : "URL riêng";
     const statusMap = {
       idle: "Sẵn sàng",
       syncing: "Đang đồng bộ...",
@@ -470,6 +545,13 @@
     if (els.crossCountVal) els.crossCountVal.textContent = String(s.crossCount);
     if (els.shuffleOptions) els.shuffleOptions.checked = Boolean(s.shuffleOptions);
     if (els.autoPlay) els.autoPlay.checked = Boolean(s.autoPlayAudio);
+
+    const autoPlayDelayMs = Math.round(utils.clamp(s.autoPlayDelayMs || 0, 0, 10000));
+    if (els.autoPlayDelay) els.autoPlayDelay.value = String(autoPlayDelayMs);
+    if (els.autoPlayDelayVal) {
+      els.autoPlayDelayVal.textContent = formatAutoPlayDelay(autoPlayDelayMs);
+    }
+
     if (els.autoNext) els.autoNext.checked = Boolean(s.autoNext);
     if (els.autoNextDelay) els.autoNextDelay.value = String(s.autoNextDelayMs);
     if (els.autoNextDelayVal) {
@@ -487,6 +569,15 @@
     if (els.fsOptMainVal) els.fsOptMainVal.textContent = s.fsOptMain + "px";
     if (els.fsMeanNote) els.fsMeanNote.value = String(s.fsMeanNote);
     if (els.fsMeanNoteVal) els.fsMeanNoteVal.textContent = s.fsMeanNote + "px";
+
+    setSelectSafe(els.fontQMain, s.fontQMain, "system");
+    setSelectSafe(els.fontQSub, s.fontQSub, "system");
+    if (els.boldQMain) {
+      els.boldQMain.checked = s.boldQMain !== undefined ? Boolean(s.boldQMain) : true;
+    }
+    if (els.boldQSub) {
+      els.boldQSub.checked = Boolean(s.boldQSub);
+    }
 
     if (els.syncUrl) {
       els.syncUrl.value = s.syncUrl || "";
@@ -552,7 +643,7 @@
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result || ""));
+        const parsed = JSON.parse(stripBom(reader.result));
         if (
           !parsed ||
           typeof parsed !== "object" ||
@@ -582,6 +673,9 @@
       } catch (err) {
         ui.toast("Lỗi nhập sao lưu: " + (err.message || err), "error");
       }
+    };
+    reader.onerror = () => {
+      ui.toast("Không đọc được file sao lưu đã chọn.", "error");
     };
     reader.readAsText(file, "utf-8");
   }
@@ -643,6 +737,15 @@
         App.storage.updateSettings({ autoPlayAudio: els.autoPlay.checked });
       });
     }
+    if (els.autoPlayDelay) {
+      els.autoPlayDelay.addEventListener("input", () => {
+        const ms = Math.round(utils.clamp(els.autoPlayDelay.value, 0, 10000));
+        if (els.autoPlayDelayVal) {
+          els.autoPlayDelayVal.textContent = formatAutoPlayDelay(ms);
+        }
+        App.storage.updateSettings({ autoPlayDelayMs: ms });
+      });
+    }
     if (els.autoNext) {
       els.autoNext.addEventListener("change", () => {
         App.storage.updateSettings({ autoNext: els.autoNext.checked });
@@ -694,11 +797,42 @@
     bindFontSlider(els.fsOptMain, els.fsOptMainVal, "fsOptMain");
     bindFontSlider(els.fsMeanNote, els.fsMeanNoteVal, "fsMeanNote");
 
+    if (els.fontQMain) {
+      els.fontQMain.addEventListener("change", () => {
+        App.storage.updateSettings({ fontQMain: els.fontQMain.value || "system" });
+      });
+    }
+    if (els.fontQSub) {
+      els.fontQSub.addEventListener("change", () => {
+        App.storage.updateSettings({ fontQSub: els.fontQSub.value || "system" });
+      });
+    }
+    if (els.boldQMain) {
+      els.boldQMain.addEventListener("change", () => {
+        App.storage.updateSettings({ boldQMain: Boolean(els.boldQMain.checked) });
+      });
+    }
+    if (els.boldQSub) {
+      els.boldQSub.addEventListener("change", () => {
+        App.storage.updateSettings({ boldQSub: Boolean(els.boldQSub.checked) });
+      });
+    }
+
     if (els.btnResetFonts) {
       els.btnResetFonts.addEventListener("click", () => {
-        App.storage.updateSettings(Object.assign({}, App.CFG.FONT_DEFAULTS));
+        App.storage.updateSettings(
+          Object.assign(
+            {
+              fontQMain: "system",
+              fontQSub: "system",
+              boldQMain: true,
+              boldQSub: false,
+            },
+            App.CFG.FONT_DEFAULTS
+          )
+        );
         populateSettingsForm();
-        ui.toast("Đã đặt lại cỡ chữ mặc định.", "info");
+        ui.toast("Đã đặt lại cỡ & font chữ mặc định.", "info");
       });
     }
 
@@ -821,8 +955,10 @@
   /* ==================== NHAP DU LIEU (#import-modal) ==================== */
 
   function getImportEls() {
+    const modal = document.getElementById("import-modal");
     return {
-      modal: document.getElementById("import-modal"),
+      modal,
+      fileBar: modal ? modal.querySelector(".import-file-bar") : null,
       btnClose: document.getElementById("btn-close-import"),
       btnCancel: document.getElementById("btn-import-cancel"),
       btnTrial: document.getElementById("btn-import-trial"),
@@ -879,19 +1015,22 @@
   }
 
   function autoDetectAndSyncRadios(rawText, fileName) {
-    if (!rawText) return;
-    const trimmed = rawText.trim();
+    const clean = stripBom(rawText);
+    if (!clean) return;
+    const trimmed = clean.trim();
     if (!trimmed || trimmed.startsWith("[") || trimmed.startsWith("{")) return;
 
-    const hasStar = rawText.includes("**");
-    const hasPlus = rawText.includes("++");
-    const hasTab = rawText.includes("\t");
-    const isCsv = /\.csv$/i.test(String(fileName || ""));
+    const fname = String(fileName || "");
+    const hasStar = clean.includes("**");
+    const hasPlus = clean.includes("++");
+    const hasTab = clean.includes("\t");
+    const isTsv = /\.tsv$/i.test(fname);
+    const isCsv = /\.csv$/i.test(fname);
 
     if (hasPlus && hasStar) {
       setRadioValue("import-term-sep", "quizlet_plus");
       setRadioValue("import-card-sep", "quizlet_star");
-    } else if (hasTab) {
+    } else if (hasTab || isTsv) {
       setRadioValue("import-term-sep", "tab");
       setRadioValue("import-card-sep", "newline");
     } else if (hasPlus && !hasTab) {
@@ -911,6 +1050,7 @@
       els.fileLabel.classList.remove("has-file");
     }
     if (els.btnClearFile) els.btnClearFile.classList.add("hidden");
+    importState.loadedFileIsJson = false;
     if (clearText) {
       importState.userPickedDelimiter = false;
       if (els.textarea) els.textarea.value = "";
@@ -924,10 +1064,15 @@
     const els = getImportEls();
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result || "");
+      const text = stripBom(reader.result);
+      const isJsonFile = /\.json$/i.test(String(file.name || ""));
+      importState.loadedFileIsJson = isJsonFile;
+
       if (els.textarea) els.textarea.value = text;
       if (els.nameInput) {
-        const base = file.name.replace(/\.(json|txt|csv|tsv)$/i, "").trim();
+        const base = String(file.name || "")
+          .replace(/\.(json|txt|csv|tsv)$/i, "")
+          .trim();
         if (base) els.nameInput.value = base;
       }
       if (els.fileLabel) {
@@ -949,17 +1094,20 @@
   function getCurrentParsedImport() {
     const els = getImportEls();
     const raw = els.textarea ? els.textarea.value : "";
-    if (!raw.trim()) {
+    if (!stripBom(raw).trim()) {
       return { cards: [], detected: "empty", error: "" };
     }
-    return parseImportText(raw, resolveImportDelimiters());
+    const opts = Object.assign({}, resolveImportDelimiters(), {
+      forceJson: importState.loadedFileIsJson,
+    });
+    return parseImportText(raw, opts);
   }
 
   function updateImportPreview() {
     const els = getImportEls();
     if (!els.previewBox || !els.textarea) return;
 
-    const raw = els.textarea.value || "";
+    const raw = stripBom(els.textarea.value || "");
     if (!raw.trim()) {
       if (els.previewCount) {
         els.previewCount.textContent = "0 thẻ";
@@ -1094,6 +1242,24 @@
     });
   }
 
+  function bindDropZone(el) {
+    if (!el) return;
+    el.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      el.classList.add("is-dragover");
+    });
+    el.addEventListener("dragleave", () => {
+      el.classList.remove("is-dragover");
+    });
+    el.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      el.classList.remove("is-dragover");
+      const f =
+        ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+      if (f) loadImportFile(f);
+    });
+  }
+
   function bindImportModal() {
     const els = getImportEls();
     if (!els.modal) return;
@@ -1124,30 +1290,25 @@
       });
     }
 
+    bindDropZone(els.fileBar);
+    bindDropZone(els.textarea);
+
     if (els.textarea) {
       els.textarea.addEventListener("input", () => {
-        const val = els.textarea.value || "";
-        if (!val.trim()) {
+        const val = stripBom(els.textarea.value || "");
+        const trimmed = val.trim();
+        if (!trimmed) {
           importState.userPickedDelimiter = false;
-        } else if (!importState.userPickedDelimiter) {
-          autoDetectAndSyncRadios(val);
+          importState.loadedFileIsJson = false;
+        } else {
+          if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) {
+            importState.loadedFileIsJson = false;
+          }
+          if (!importState.userPickedDelimiter) {
+            autoDetectAndSyncRadios(val);
+          }
         }
         updateImportPreview();
-      });
-
-      els.textarea.addEventListener("dragover", (ev) => {
-        ev.preventDefault();
-        els.textarea.classList.add("is-dragover");
-      });
-      els.textarea.addEventListener("dragleave", () => {
-        els.textarea.classList.remove("is-dragover");
-      });
-      els.textarea.addEventListener("drop", (ev) => {
-        ev.preventDefault();
-        els.textarea.classList.remove("is-dragover");
-        const f =
-          ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-        if (f) loadImportFile(f);
       });
     }
 
