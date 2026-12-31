@@ -1,11 +1,12 @@
 /*
  * js03_data_sync.js
- * - Chuan hoa DECK_INDEX (tuong thich ca decks_index.js cu lan script Python moi)
- * - Gom cay thu muc cha -> con (vd: nihongo bao gom ca nihongo/back_nihongo)
- * - Fetch & cache JSON bai hoc (tu them tien to data/, encode dung ten tieng Viet co dau)
- * - Detect schema the & anh xa key khop Python find_card_index
- * - Ap dung WORD_EDITS khong bao gio xoa trang front/back
- * - Dong bo 2 chieu Google Sheets (Code.gs) qua Content-Type text/plain tranh CORS preflight
+ * - Chuẩn hóa DECK_INDEX / DECKS_INDEX (tương thích cả decks_index.js cũ lẫn script Python mới)
+ * - Gom cây thư mục cha -> con (vd: nihongo bao gồm cả nihongo/back_nihongo)
+ * - Cache chung _deckCache theo cleanDeckKey, xuất getCachedDeckCards / getLoadedCards
+ * - loadDeckCards nhận cả boolean lẫn { force: boolean }, decode trước khi encode tránh %2520
+ * - Chuẩn hóa NFC + gạch chéo `/`, chống đè WORD_EDITS khi 2 bài trùng tên ngắn (basename)
+ * - Đồng bộ 2 chiều Google Sheets (Code.gs) qua text/plain tránh CORS preflight, bắt lỗi HTML rõ ràng
+ * - Dùng App.normalize.mergeCardEntry và App.srs.computeFolderStats (khớp Phần 1 & Phần 2)
  */
 (function () {
   "use strict";
@@ -16,8 +17,8 @@
 
   const LIST_KEYS = ["cards", "items", "words", "data", "flashcards"];
 
-  const _deckCache = new Map(); // deckId -> cards[] da parse
-  const _inFlightLoads = new Map(); // deckId -> Promise<cards[]>
+  const _deckCache = new Map(); // cleanDeckKey -> cards[] đã parse
+  const _inFlightLoads = new Map(); // cleanDeckKey -> Promise<cards[]>
   let _syncTimer = null;
   let _isSyncing = false;
 
@@ -25,28 +26,145 @@
     try {
       window.dispatchEvent(new CustomEvent(eventName, { detail: detail || {} }));
     } catch (_err) {
-      // Bo qua trinh duyet rat cu
+      // Bỏ qua trình duyệt quá cũ
     }
+  }
+
+  function cleanDeckKey(rawDeckId) {
+    if (utils && typeof utils.cleanDeckKey === "function") {
+      return utils.cleanDeckKey(rawDeckId);
+    }
+    return String(rawDeckId || "")
+      .normalize("NFC")
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\.\/+/, "")
+      .replace(/\/{2,}/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^data\//i, "")
+      .replace(/\.json$/i, "")
+      .replace(/^\/+|\/+$/g, "");
+  }
+
+  function normDeckId(rawDeckId) {
+    return utils.normalizePath(utils.normalizeUnicode(rawDeckId || ""));
+  }
+
+  function normCardKey(rawCardKey) {
+    return utils.normalizeUnicode(rawCardKey || "");
+  }
+
+  function getDeckBasename(cleanedKey) {
+    const s = String(cleanedKey || "");
+    const idx = s.lastIndexOf("/");
+    return idx >= 0 ? s.slice(idx + 1) : s;
+  }
+
+  function getEmptyEntry() {
+    if (App.srs) {
+      if (typeof App.srs.emptyEntry === "function") return App.srs.emptyEntry();
+      if (typeof App.srs.makeEmptyEntry === "function") return App.srs.makeEmptyEntry();
+    }
+    return {
+      lv: 0,
+      rep: 0,
+      interval: 0,
+      due: 0,
+      lastRev: 0,
+      ease: 2.5,
+      hard: false,
+      lapses: 0,
+      okCount: 0,
+      wrongCount: 0,
+    };
+  }
+
+  function mergeCardEntrySafe(existing, incoming) {
+    if (normalize && typeof normalize.mergeCardEntry === "function") {
+      return normalize.mergeCardEntry(existing, incoming);
+    }
+    return incoming || existing || null;
+  }
+
+  // Đọc danh sách raw ID không đệ quy (tránh vòng lặp khi findWordEdit chạy lúc dựng customDecks)
+  function getRawAllDeckIds() {
+    const ids = [];
+    const seen = new Set();
+    const push = (rawId) => {
+      const ck = cleanDeckKey(rawId);
+      if (!ck || seen.has(ck)) return;
+      seen.add(ck);
+      ids.push(ck);
+    };
+
+    const idx = window.DECK_INDEX || window.DECKS_INDEX || {};
+    if (Array.isArray(idx.decks)) {
+      idx.decks.forEach((d) => {
+        if (d && d.id) push(d.id);
+      });
+    } else if (Array.isArray(window.DECKS_INDEX)) {
+      window.DECKS_INDEX.forEach((d) => {
+        if (d && d.id) push(d.id);
+      });
+    }
+
+    const st = App.storage.getState();
+    if (Array.isArray(st.customDecks)) {
+      st.customDecks.forEach((d) => {
+        if (d && d.id) push(d.id);
+      });
+    }
+    return ids;
+  }
+
+  function isDuplicateBasename(shortNameLower) {
+    if (!shortNameLower) return true;
+    const ids = getRawAllDeckIds();
+    let count = 0;
+    for (let i = 0; i < ids.length; i += 1) {
+      if (getDeckBasename(ids[i]).toLowerCase() === shortNameLower) {
+        count += 1;
+        if (count > 1) return true;
+      }
+    }
+    return false;
   }
 
   function resolveFetchUrl(rawPath, versionTag) {
     const cleaned = utils.normalizePath(rawPath);
     if (!cleaned) return "";
     if (/^https?:\/\//i.test(cleaned)) {
-      return cleaned + (versionTag ? (cleaned.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(versionTag) : "");
+      return (
+        cleaned +
+        (versionTag
+          ? (cleaned.includes("?") ? "&" : "?") +
+            "v=" +
+            encodeURIComponent(versionTag)
+          : "")
+      );
     }
-    const withData = cleaned.startsWith("data/") ? cleaned : "data/" + cleaned;
+    const withData = /^data\//i.test(cleaned) ? cleaned : "data/" + cleaned;
     const encoded = withData
       .split("/")
-      .map((seg) => encodeURIComponent(seg))
+      .filter(Boolean)
+      .map((seg) => {
+        let decoded = seg;
+        try {
+          decoded = decodeURIComponent(seg);
+        } catch (_err) {
+          decoded = seg;
+        }
+        return encodeURIComponent(decoded);
+      })
       .join("/");
     return encoded + (versionTag ? "?v=" + encodeURIComponent(versionTag) : "");
   }
 
   function normalizeDeckMeta(raw) {
     if (!raw || typeof raw !== "object") return null;
-    const id = String(raw.id || "").trim();
+    const id = normDeckId(raw.id || "");
     if (!id) return null;
+    const ck = cleanDeckKey(id);
 
     let groupPath = "";
     if (raw.groupPath !== undefined) {
@@ -54,12 +172,14 @@
     } else if (raw.folder !== undefined) {
       groupPath = utils.normalizePath(raw.folder);
     } else if (id.includes("/")) {
-      const parts = utils.normalizePath(id).split("/");
+      const parts = id.split("/");
       parts.pop();
       groupPath = parts.join("/");
     }
 
-    const name = utils.normalizeText(raw.name || raw.title || id.split("/").pop() || id);
+    const name = utils.normalizeText(
+      raw.name || raw.title || id.split("/").pop() || id
+    );
     const groupName =
       typeof raw.group === "string" && raw.group.trim()
         ? raw.group.trim()
@@ -67,10 +187,19 @@
         ? groupPath.replace(/\//g, " / ")
         : "Chung";
 
-    const rawFile = raw.path || raw.file || raw.relPath || (id.endsWith(".json") ? id : id + ".json");
-    const updatedAt = utils.toUnixSec(raw.updatedAt || raw.mtime || raw.birthtime || 0);
+    const rawFile =
+      raw.path ||
+      raw.file ||
+      raw.relPath ||
+      (/\.json$/i.test(id) ? id : id + ".json");
+    const updatedAt = utils.toUnixSec(
+      raw.updatedAt || raw.mtime || raw.birthtime || 0
+    );
     const version = String(raw.version || updatedAt || "1");
-    const count = Math.max(0, Math.floor(Number(raw.count || raw.cardCount || 0)));
+    const count = Math.max(
+      0,
+      Math.floor(Number(raw.count || raw.cardCount || raw.total || 0))
+    );
 
     return {
       id,
@@ -80,16 +209,21 @@
       file: utils.normalizePath(rawFile),
       fetchUrl: resolveFetchUrl(rawFile, version),
       count,
+      cardCount: count,
       updatedAt,
       version,
       isCustom: false,
-      cards: _deckCache.get(id) || null,
+      cards: _deckCache.get(ck) || null,
     };
   }
 
   function getStaticDecks() {
     const idx = window.DECK_INDEX || window.DECKS_INDEX || {};
-    const rawList = Array.isArray(idx.decks) ? idx.decks : [];
+    const rawList = Array.isArray(idx)
+      ? idx
+      : Array.isArray(idx.decks)
+      ? idx.decks
+      : [];
     const list = [];
     rawList.forEach((item) => {
       const d = normalizeDeckMeta(item);
@@ -100,37 +234,60 @@
 
   function getCustomDecksMeta() {
     const st = App.storage.getState();
-    return (st.customDecks || []).map((d) => ({
-      id: d.id,
-      name: d.name,
-      group: d.groupPath ? d.groupPath.replace(/\//g, " / ") : "Tự nhập",
-      groupPath: d.groupPath || "",
-      file: "",
-      fetchUrl: "",
-      count: Array.isArray(d.cards) ? d.cards.length : 0,
-      updatedAt: d.updatedAt || 0,
-      version: String(d.updatedAt || "1"),
-      isCustom: true,
-      cards: parseRawCardsArray(d.id, d.cards || []),
-    }));
+    return (st.customDecks || []).map((d) => {
+      const id = normDeckId(d.id);
+      const ck = cleanDeckKey(id);
+      const rawCount = Array.isArray(d.cards) ? d.cards.length : 0;
+      return {
+        id,
+        name: d.name,
+        group: d.groupPath ? d.groupPath.replace(/\//g, " / ") : "Tự nhập",
+        groupPath: utils.normalizePath(d.groupPath || ""),
+        file: "",
+        fetchUrl: "",
+        source: d.source || "import",
+        count: rawCount,
+        cardCount: rawCount,
+        updatedAt: d.updatedAt || 0,
+        version: String(d.updatedAt || "1"),
+        isCustom: true,
+        cards: _deckCache.get(ck) || null,
+      };
+    });
   }
 
   function getAllDecks() {
-    return getStaticDecks().concat(getCustomDecksMeta());
+    const combined = getStaticDecks().concat(getCustomDecksMeta());
+    const out = [];
+    const seen = new Set();
+    combined.forEach((d) => {
+      const ck = cleanDeckKey(d.id);
+      if (!ck || seen.has(ck)) return;
+      seen.add(ck);
+      out.push(d);
+    });
+    return out;
   }
 
   function getDeckById(deckId) {
-    const target = String(deckId || "").trim();
-    if (!target) return null;
-    const lower = target.toLowerCase();
+    const target = normDeckId(deckId);
+    const targetCk = cleanDeckKey(target);
+    if (!targetCk) return null;
+
     const all = getAllDecks();
-    for (let i = 0; i < all.length; i++) {
+    for (let i = 0; i < all.length; i += 1) {
       if (all[i].id === target) return all[i];
     }
-    for (let i = 0; i < all.length; i++) {
-      if (all[i].id.toLowerCase() === lower || all[i].name.toLowerCase() === lower) {
-        return all[i];
-      }
+    for (let i = 0; i < all.length; i += 1) {
+      if (cleanDeckKey(all[i].id) === targetCk) return all[i];
+    }
+    const lowerCk = targetCk.toLowerCase();
+    for (let i = 0; i < all.length; i += 1) {
+      if (cleanDeckKey(all[i].id).toLowerCase() === lowerCk) return all[i];
+    }
+    const lowerName = target.toLowerCase();
+    for (let i = 0; i < all.length; i += 1) {
+      if (all[i].name.toLowerCase() === lowerName) return all[i];
     }
     return null;
   }
@@ -196,7 +353,7 @@
     });
   }
 
-  /* ==================== SCHEMA & PARSE THE ==================== */
+  /* ==================== SCHEMA & PARSE THẺ ==================== */
 
   function detectCardSchema(card) {
     if (Array.isArray(card)) return "pair_list";
@@ -219,13 +376,15 @@
         back: utils.normalizeText(card[1] || ""),
         hira: "",
         kanji: "",
-        note: "",
+        note: card[2] ? utils.normalizeText(card[2]) : "",
       };
     }
     if (!card || typeof card !== "object") {
       return { front: "", back: "", hira: "", kanji: "", note: "" };
     }
-    const note = utils.normalizeText(card.note || card.example || card.hint || "");
+    const note = utils.normalizeText(
+      card.note || card.example || card.hint || ""
+    );
 
     if (schema === "hira_kata_kanji") {
       const hira = utils.normalizeText(card.hira_kata || "");
@@ -243,7 +402,9 @@
       const hira = utils.normalizeText(card.hiragana || "");
       const kanji = utils.normalizeText(card.kanji || "");
       const front = kanji ? hira + "\n" + kanji : hira;
-      const back = utils.normalizeText(card.meaning || card.definition || card.back || "");
+      const back = utils.normalizeText(
+        card.meaning || card.definition || card.back || ""
+      );
       return { front, back, hira, kanji, note };
     }
     if (schema === "front_back") {
@@ -301,9 +462,10 @@
       };
     }
 
-    // Du phong neu JSON dung ten key la: lay 2 truong chuoi dau tien khong phai id
     const strKeys = Object.keys(card).filter(
-      (k) => !["id", "key", "card_key", "note", "tag"].includes(k) && typeof card[k] === "string"
+      (k) =>
+        !["id", "key", "card_key", "note", "tag"].includes(k) &&
+        typeof card[k] === "string"
     );
     return {
       front: strKeys[0] ? utils.normalizeText(card[strKeys[0]]) : "",
@@ -333,7 +495,7 @@
   function extractCardsListFromJson(rawJson) {
     if (Array.isArray(rawJson)) return rawJson;
     if (rawJson && typeof rawJson === "object") {
-      for (let i = 0; i < LIST_KEYS.length; i++) {
+      for (let i = 0; i < LIST_KEYS.length; i += 1) {
         if (Array.isArray(rawJson[LIST_KEYS[i]])) return rawJson[LIST_KEYS[i]];
       }
     }
@@ -343,7 +505,7 @@
   function buildCardAliases(deckCardObj) {
     const set = new Set();
     const add = (v) => {
-      const s = String(v || "").trim();
+      const s = normCardKey(v);
       if (s) set.add(s);
     };
     add(deckCardObj.key);
@@ -380,16 +542,23 @@
     card.back = back;
     card.displayMain = split.main;
     card.displaySub = split.sub;
+    card.kana = split.main;
+    card.kanji = split.sub;
     card.speechText = split.main || front;
     card.isEdited = Boolean(
       edit &&
-        ((edit.front && edit.front.trim() && utils.normalizeText(edit.front) !== card.origFront) ||
-          (edit.back && edit.back.trim() && utils.normalizeText(edit.back) !== card.origBack))
+        ((edit.front &&
+          edit.front.trim() &&
+          utils.normalizeText(edit.front) !== card.origFront) ||
+          (edit.back &&
+            edit.back.trim() &&
+            utils.normalizeText(edit.back) !== card.origBack))
     );
     card.editRecord = edit || null;
   }
 
   function parseRawCardsArray(deckId, rawList) {
+    const canonDeckId = normDeckId(deckId);
     const rawCount = new Map();
     const intermediates = [];
 
@@ -400,9 +569,11 @@
 
       const explicitId =
         raw && !Array.isArray(raw) && typeof raw === "object"
-          ? String(raw.id || raw.key || raw.card_key || "").trim()
+          ? normCardKey(raw.id || raw.key || raw.card_key || "")
           : "";
-      const naturalBase = explicitId || ex.hira || ex.front || "idx:" + index;
+      const naturalBase = normCardKey(
+        explicitId || ex.hira || ex.front || "idx:" + index
+      );
       const countKey = naturalBase.toLowerCase();
       rawCount.set(countKey, (rawCount.get(countKey) || 0) + 1);
 
@@ -416,7 +587,7 @@
       });
     });
 
-    const cards = intermediates.map((it) => {
+    return intermediates.map((it) => {
       const dup = (rawCount.get(it.naturalBase.toLowerCase()) || 0) > 1;
       const key = it.explicitId
         ? it.explicitId
@@ -425,9 +596,10 @@
         : it.naturalBase;
 
       const card = {
-        deckId,
+        deckId: canonDeckId,
         index: it.index,
         key,
+        cardKey: key,
         explicitId: it.explicitId,
         schema: it.schema,
         origFront: it.ex.front,
@@ -439,62 +611,116 @@
         back: it.ex.back,
         displayMain: "",
         displaySub: "",
+        kana: "",
+        kanji: "",
         speechText: "",
         isEdited: false,
         editRecord: null,
         aliases: [],
       };
       card.aliases = buildCardAliases(card);
-      const edit = findWordEdit(deckId, card);
+      const edit = findWordEdit(canonDeckId, card);
       applyEditFieldsToCard(card, edit);
       return card;
     });
-
-    return cards;
   }
 
-  /* ==================== TRA CUU TIEN DO & SUA TU ==================== */
+  /* ==================== TRA CỨU TIẾN ĐỘ & SỬA TỪ ==================== */
 
-  function resolveDeckProgressMap(deckId) {
+  function findProgressBucketKey(deckId) {
     const st = App.storage.getState();
     const prog = st.progress || {};
-    if (prog[deckId]) return prog[deckId];
-    const targetLower = String(deckId || "").toLowerCase();
-    const found = Object.keys(prog).find((k) => k.toLowerCase() === targetLower);
-    return found ? prog[found] : null;
+    const canon = normDeckId(deckId);
+    if (prog[canon]) return canon;
+
+    if (App.srs && typeof App.srs.resolveDeckProgressKeys === "function") {
+      const matches = App.srs.resolveDeckProgressKeys(
+        canon,
+        prog,
+        getAllDecks()
+      );
+      if (matches.length > 0) return matches[0];
+    }
+
+    const targetCk = cleanDeckKey(canon);
+    const keys = Object.keys(prog);
+    for (let i = 0; i < keys.length; i += 1) {
+      if (cleanDeckKey(keys[i]) === targetCk) return keys[i];
+    }
+    return canon;
   }
 
   function findProgressKey(deckId, cardOrKey) {
-    const map = resolveDeckProgressMap(deckId);
-    if (!map) return typeof cardOrKey === "string" ? cardOrKey : cardOrKey.key;
+    const st = App.storage.getState();
+    const bucketKey = findProgressBucketKey(deckId);
+    const map = (st.progress && st.progress[bucketKey]) || null;
 
     if (typeof cardOrKey === "string") {
-      return cardOrKey;
+      return normCardKey(cardOrKey);
     }
-    const aliases = cardOrKey.aliases || [cardOrKey.key];
-    for (let i = 0; i < aliases.length; i++) {
-      if (Object.prototype.hasOwnProperty.call(map, aliases[i])) {
-        return aliases[i];
+    const primary = normCardKey(cardOrKey && cardOrKey.key);
+    if (!map) return primary;
+
+    const aliases = Array.isArray(cardOrKey && cardOrKey.aliases)
+      ? cardOrKey.aliases
+      : [primary];
+    for (let i = 0; i < aliases.length; i += 1) {
+      const ak = normCardKey(aliases[i]);
+      if (ak && Object.prototype.hasOwnProperty.call(map, ak)) {
+        return ak;
       }
     }
-    return cardOrKey.key;
+    return primary;
   }
 
   function getCardProgress(deckId, cardOrKey) {
-    const map = resolveDeckProgressMap(deckId);
-    if (!map) return App.srs.emptyEntry();
+    const st = App.storage.getState();
+    const prog = st.progress || {};
+
+    if (App.srs && typeof App.srs.getMergedDeckProgress === "function") {
+      const mergedMap = App.srs.getMergedDeckProgress(
+        deckId,
+        prog,
+        getAllDecks()
+      );
+      if (typeof App.srs.resolveCardEntryFromMap === "function") {
+        const found = App.srs.resolveCardEntryFromMap(mergedMap, cardOrKey);
+        return found || getEmptyEntry();
+      }
+    }
+
+    const bucketKey = findProgressBucketKey(deckId);
+    const map = prog[bucketKey];
+    if (!map) return getEmptyEntry();
     const k = findProgressKey(deckId, cardOrKey);
-    return App.srs.safeEntry(map[k]);
+    return App.srs && typeof App.srs.safeEntry === "function"
+      ? App.srs.safeEntry(map[k])
+      : normalize.normalizeCardEntry(map[k]) || getEmptyEntry();
   }
 
   function setCardProgress(deckId, cardOrKey, entry, options) {
     const st = App.storage.getState();
-    if (!st.progress[deckId]) st.progress[deckId] = {};
-    const key = findProgressKey(deckId, cardOrKey);
-    const clean = normalize.normalizeCardEntry(entry) || App.srs.emptyEntry();
-    st.progress[deckId][key] = clean;
-    App.storage.markDeckDirty(deckId);
+    const deck = getDeckById(deckId);
+    const canonDeckId = deck ? deck.id : normDeckId(deckId);
+    if (!canonDeckId) return getEmptyEntry();
+
+    if (!st.progress || typeof st.progress !== "object") st.progress = {};
+    if (!st.progress[canonDeckId]) st.progress[canonDeckId] = {};
+
+    const key = findProgressKey(canonDeckId, cardOrKey);
+    const clean =
+      normalize.normalizeCardEntry(entry) || getEmptyEntry();
+    st.progress[canonDeckId][key] = clean;
+
+    App.storage.markDeckDirty(canonDeckId);
     App.storage.saveState(st);
+
+    emit("app:progress-changed", {
+      source: (options && options.source) || "data",
+      deckId: canonDeckId,
+      cardKey: key,
+      entry: clean,
+    });
 
     if (!options || options.autoSync !== false) {
       scheduleAutoSync();
@@ -505,83 +731,142 @@
   function findWordEdit(deckId, cardOrKey) {
     const st = App.storage.getState();
     const edits = st.wordEdits || {};
+    const canonDeckId = normDeckId(deckId);
+    const targetCk = cleanDeckKey(canonDeckId);
+    const targetBaseLower = getDeckBasename(targetCk).toLowerCase();
+    const allowBasenameFallback =
+      Boolean(targetBaseLower) && !isDuplicateBasename(targetBaseLower);
+
     const aliases =
       typeof cardOrKey === "string"
-        ? [cardOrKey]
-        : cardOrKey.aliases || [cardOrKey.key];
+        ? [normCardKey(cardOrKey)]
+        : (cardOrKey.aliases || [cardOrKey.key]).map(normCardKey).filter(Boolean);
+    const aliasSet = new Set(aliases);
 
-    // Thu khop chinh xac deckId truoc
-    for (let i = 0; i < aliases.length; i++) {
-      const mk = utils.makeEditKey(deckId, aliases[i]);
+    // 1. Khớp chính xác deckId || cardKey
+    for (let i = 0; i < aliases.length; i += 1) {
+      const mk = utils.makeEditKey(canonDeckId, aliases[i]);
       if (edits[mk]) return edits[mk];
     }
 
-    // Du phong neu WORD_EDITS luu theo ten ngan (vd "riki 26-40" thay vi "nihongo/riki 26-40")
-    const shortName = String(deckId || "").split("/").pop().toLowerCase();
+    // 2. Quét an toàn theo cleanDeckKey + NFC (chỉ fallback tên ngắn khi không trùng tên bài)
+    let best = null;
     const keys = Object.keys(edits);
-    for (let i = 0; i < keys.length; i++) {
+    for (let i = 0; i < keys.length; i += 1) {
       const rec = edits[keys[i]];
       if (!rec) continue;
-      const recDeckLower = String(rec.deck_id || "").toLowerCase();
-      const recShort = recDeckLower.split("/").pop();
-      if (recDeckLower === String(deckId || "").toLowerCase() || recShort === shortName) {
-        if (aliases.includes(rec.card_key)) return rec;
+      const recCk = cleanDeckKey(rec.deck_id);
+      const recCardKey = normCardKey(rec.card_key);
+      if (!aliasSet.has(recCardKey)) continue;
+
+      const isExact = recCk === targetCk;
+      const isSafeBase =
+        allowBasenameFallback &&
+        recCk.indexOf("/") === -1 &&
+        recCk.toLowerCase() === targetBaseLower;
+
+      if (isExact || isSafeBase) {
+        if (
+          !best ||
+          (rec.updated_at || 0) >= (best.updated_at || 0) ||
+          (isExact && cleanDeckKey(best.deck_id) !== targetCk)
+        ) {
+          best = rec;
+        }
       }
     }
-    return null;
+    return best;
   }
 
   function refreshLoadedEditsForDeck(deckId) {
-    const cards = _deckCache.get(deckId);
+    const ck = cleanDeckKey(deckId);
+    const cards = _deckCache.get(ck);
     if (!cards) return;
     cards.forEach((card) => {
-      const edit = findWordEdit(deckId, card);
+      const edit = findWordEdit(card.deckId || deckId, card);
       applyEditFieldsToCard(card, edit);
     });
   }
 
   function refreshAllLoadedEdits() {
-    _deckCache.forEach((_cards, deckId) => refreshLoadedEditsForDeck(deckId));
+    _deckCache.forEach((cards, ck) => {
+      cards.forEach((card) => {
+        const edit = findWordEdit(card.deckId || ck, card);
+        applyEditFieldsToCard(card, edit);
+      });
+    });
   }
 
-  /* ==================== TAI DU LIEU BAI HOC ==================== */
+  /* ==================== TẢI & CACHE DỮ LIỆU BÀI HỌC ==================== */
+
+  function getCachedDeckCards(deckId) {
+    const ck = cleanDeckKey(deckId);
+    if (!ck) return null;
+    if (_deckCache.has(ck)) {
+      return _deckCache.get(ck);
+    }
+    return null;
+  }
 
   function loadDeckCards(deckId, forceReload) {
+    const force =
+      typeof forceReload === "object" && forceReload !== null
+        ? Boolean(forceReload.force)
+        : Boolean(forceReload);
+
     const deck = getDeckById(deckId);
     if (!deck) return Promise.resolve([]);
+    const ck = cleanDeckKey(deck.id);
 
     if (deck.isCustom) {
-      return Promise.resolve(deck.cards || []);
+      if (!force && _deckCache.has(ck)) {
+        refreshLoadedEditsForDeck(ck);
+        return Promise.resolve(_deckCache.get(ck));
+      }
+      const st = App.storage.getState();
+      const rawDeck = (st.customDecks || []).find(
+        (d) => cleanDeckKey(d.id) === ck
+      );
+      const parsed = parseRawCardsArray(
+        deck.id,
+        rawDeck && Array.isArray(rawDeck.cards) ? rawDeck.cards : []
+      );
+      _deckCache.set(ck, parsed);
+      return Promise.resolve(parsed);
     }
 
-    if (!forceReload && _deckCache.has(deck.id)) {
-      refreshLoadedEditsForDeck(deck.id);
-      return Promise.resolve(_deckCache.get(deck.id));
+    if (!force && _deckCache.has(ck)) {
+      refreshLoadedEditsForDeck(ck);
+      return Promise.resolve(_deckCache.get(ck));
     }
 
-    if (!forceReload && _inFlightLoads.has(deck.id)) {
-      return _inFlightLoads.get(deck.id);
+    if (!force && _inFlightLoads.has(ck)) {
+      return _inFlightLoads.get(ck);
     }
 
-    const promise = fetch(deck.fetchUrl, { cache: forceReload ? "no-cache" : "default" })
+    const promise = fetch(deck.fetchUrl, {
+      cache: force ? "no-cache" : "default",
+    })
       .then((res) => {
-        if (!res.ok) throw new Error("HTTP " + res.status + " khi tải " + deck.fetchUrl);
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status + " khi tải " + deck.fetchUrl);
+        }
         return res.json();
       })
       .then((rawJson) => {
         const rawList = extractCardsListFromJson(rawJson);
         const cards = parseRawCardsArray(deck.id, rawList);
-        _deckCache.set(deck.id, cards);
-        _inFlightLoads.delete(deck.id);
+        _deckCache.set(ck, cards);
+        _inFlightLoads.delete(ck);
         return cards;
       })
       .catch((err) => {
-        _inFlightLoads.delete(deck.id);
-        console.error("[Data] Loi tai bai:", deck.id, err);
+        _inFlightLoads.delete(ck);
+        console.error("[Data] Lỗi tải bài:", deck.id, err);
         throw err;
       });
 
-    _inFlightLoads.set(deck.id, promise);
+    _inFlightLoads.set(ck, promise);
     return promise;
   }
 
@@ -597,21 +882,24 @@
     );
   }
 
-  /* ==================== QUAN LY BAI TU NHAP ==================== */
+  /* ==================== QUẢN LÝ BÀI TỰ NHẬP ==================== */
 
   function addCustomDeck(payload) {
     const st = App.storage.getState();
     const cleanName = utils.normalizeText(payload.name || "Bài tự nhập");
-    const slug = cleanName
-      .toLowerCase()
-      .replace(/[^a-z0-9\u00c0-\u024f\u1e00-\u1eff]+/gi, "_")
-      .replace(/^_+|_+$/g, "")
-      .slice(0, 40) || "custom";
-    const id = "custom/" + slug + "_" + utils.nowSec();
-    const cards = (payload.cards || []).map((c) => ({
-      front: utils.normalizeText(c.front || ""),
-      back: utils.normalizeText(c.back || ""),
-    })).filter((c) => c.front && c.back);
+    const slug =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9\u00c0-\u024f\u1e00-\u1eff]+/gi, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 40) || "custom";
+    const id = normDeckId("custom/" + slug + "_" + utils.nowSec());
+    const cards = (payload.cards || [])
+      .map((c) => ({
+        front: utils.normalizeText(c.front || ""),
+        back: utils.normalizeText(c.back || ""),
+      }))
+      .filter((c) => c.front && c.back);
 
     if (cards.length === 0) return null;
 
@@ -625,24 +913,37 @@
     };
     st.customDecks.push(record);
     App.storage.saveState(st);
+
+    _deckCache.set(cleanDeckKey(id), parseRawCardsArray(id, cards));
     emit("app:decks-changed", { deckId: id, action: "add" });
+    emit("app:data-updated", { source: "custom-deck-add", deckId: id });
     return getDeckById(id);
   }
 
   function deleteCustomDeck(deckId) {
     const st = App.storage.getState();
+    const targetCk = cleanDeckKey(deckId);
     const before = st.customDecks.length;
-    st.customDecks = st.customDecks.filter((d) => d.id !== deckId);
+    st.customDecks = st.customDecks.filter(
+      (d) => cleanDeckKey(d.id) !== targetCk
+    );
     if (st.customDecks.length === before) return false;
-    delete st.progress[deckId];
-    delete st.dirtyDecks[deckId];
-    _deckCache.delete(deckId);
+
+    Object.keys(st.progress || {}).forEach((k) => {
+      if (cleanDeckKey(k) === targetCk) delete st.progress[k];
+    });
+    Object.keys(st.dirtyDecks || {}).forEach((k) => {
+      if (cleanDeckKey(k) === targetCk) delete st.dirtyDecks[k];
+    });
+    _deckCache.delete(targetCk);
     App.storage.saveState(st);
+
     emit("app:decks-changed", { deckId, action: "delete" });
+    emit("app:data-updated", { source: "custom-deck-delete", deckId });
     return true;
   }
 
-  /* ==================== DONG BO GOOGLE SHEETS (Code.gs) ==================== */
+  /* ==================== ĐỒNG BỘ GOOGLE SHEETS (Code.gs) ==================== */
 
   function setSyncState(status, errMsg, serverTimeSec) {
     const st = App.storage.getState();
@@ -658,9 +959,13 @@
   }
 
   function fetchWithTimeout(url, options, timeoutMs) {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const controller =
+      typeof AbortController === "function" ? new AbortController() : null;
     const timer = controller
-      ? setTimeout(() => controller.abort(), timeoutMs || App.CFG.SYNC_TIMEOUT_MS)
+      ? setTimeout(
+          () => controller.abort(),
+          timeoutMs || App.CFG.SYNC_TIMEOUT_MS
+        )
       : null;
 
     const opts = Object.assign({}, options || {});
@@ -671,9 +976,31 @@
     });
   }
 
+  function parseJsonResponse(res) {
+    return res.text().then((text) => {
+      if (!res.ok) {
+        throw new Error(
+          "HTTP " + res.status + (text ? ": " + text.slice(0, 120) : "")
+        );
+      }
+      const parsed = utils.safeJsonParse(text, null);
+      if (parsed === null || typeof parsed !== "object") {
+        if (/<!doctype|<html/i.test(text || "")) {
+          throw new Error(
+            "Apps Script trả về trang HTML thay vì JSON (kiểm tra quyền Deploy 'Anyone' hoặc URL)."
+          );
+        }
+        throw new Error("Phản hồi máy chủ không phải JSON hợp lệ.");
+      }
+      return parsed;
+    });
+  }
+
   function apiGet(params) {
     const baseUrl = App.storage.getEffectiveSyncUrl();
-    if (!baseUrl) return Promise.reject(new Error("Chưa cấu hình URL Google Apps Script."));
+    if (!baseUrl) {
+      return Promise.reject(new Error("Chưa cấu hình URL Google Apps Script."));
+    }
     const token = App.storage.getEffectiveSyncToken();
     const qs = new URLSearchParams();
     Object.keys(params || {}).forEach((k) => {
@@ -686,16 +1013,15 @@
     return fetchWithTimeout(baseUrl + sep + qs.toString(), {
       method: "GET",
       redirect: "follow",
-    }).then((res) => {
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      return res.json();
-    });
+    }).then(parseJsonResponse);
   }
 
-  // Dung text/plain de khong bi CORS preflight OPTIONS tren Apps Script
+  // Dùng text/plain để tránh CORS preflight OPTIONS trên Apps Script
   function apiPost(payload) {
     const baseUrl = App.storage.getEffectiveSyncUrl();
-    if (!baseUrl) return Promise.reject(new Error("Chưa cấu hình URL Google Apps Script."));
+    if (!baseUrl) {
+      return Promise.reject(new Error("Chưa cấu hình URL Google Apps Script."));
+    }
     const body = Object.assign({}, payload || {});
     const token = App.storage.getEffectiveSyncToken();
     if (token) body.token = token;
@@ -704,31 +1030,41 @@
       redirect: "follow",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(body),
-    }).then((res) => {
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      return res.json();
-    });
+    }).then(parseJsonResponse);
   }
 
   function buildPushDecksPayload(onlyDirty) {
     const st = App.storage.getState();
     const out = {};
-    const targetIds = onlyDirty
-      ? Object.keys(st.dirtyDecks || {}).filter((k) => st.dirtyDecks[k])
-      : Object.keys(st.progress || {});
+    const prog = st.progress || {};
+    const dirtyKeys = Object.keys(st.dirtyDecks || {}).filter(
+      (k) => st.dirtyDecks[k]
+    );
+    const dirtyCleanSet = new Set(dirtyKeys.map(cleanDeckKey).filter(Boolean));
 
-    targetIds.forEach((deckId) => {
-      const cards = st.progress[deckId];
+    const targetIds = onlyDirty
+      ? Object.keys(prog).filter((k) => dirtyCleanSet.has(cleanDeckKey(k)))
+      : Object.keys(prog);
+
+    targetIds.forEach((rawDeckId) => {
+      const cards = prog[rawDeckId];
       if (!cards || typeof cards !== "object") return;
-      const cleanCards = {};
-      Object.keys(cards).forEach((cardKey) => {
-        const e = normalize.normalizeCardEntry(cards[cardKey]);
+      const canonDeckId = normDeckId(rawDeckId);
+      if (!canonDeckId) return;
+
+      const cleanCards = out[canonDeckId] || {};
+      Object.keys(cards).forEach((rawCardKey) => {
+        const cKey = normCardKey(rawCardKey);
+        if (!cKey) return;
+        const e = normalize.normalizeCardEntry(cards[rawCardKey]);
         if (e && e.lv >= 1) {
-          cleanCards[cardKey] = e;
+          cleanCards[cKey] = cleanCards[cKey]
+            ? mergeCardEntrySafe(cleanCards[cKey], e)
+            : e;
         }
       });
       if (Object.keys(cleanCards).length > 0) {
-        out[deckId] = cleanCards;
+        out[canonDeckId] = cleanCards;
       }
     });
     return out;
@@ -739,19 +1075,28 @@
     let changedCards = 0;
 
     if (resp.decks && typeof resp.decks === "object") {
-      Object.keys(resp.decks).forEach((deckId) => {
-        const remoteDeck = resp.decks[deckId];
+      Object.keys(resp.decks).forEach((rawDeckId) => {
+        const deckId = normDeckId(rawDeckId);
+        if (!deckId) return;
+        const remoteDeck = resp.decks[rawDeckId];
         const remoteCards =
-          remoteDeck && remoteDeck.cards && typeof remoteDeck.cards === "object"
+          remoteDeck &&
+          remoteDeck.cards &&
+          typeof remoteDeck.cards === "object"
             ? remoteDeck.cards
             : remoteDeck;
         if (!remoteCards || typeof remoteCards !== "object") return;
 
         if (!st.progress[deckId]) st.progress[deckId] = {};
-        Object.keys(remoteCards).forEach((cardKey) => {
+        Object.keys(remoteCards).forEach((rawCardKey) => {
+          const cardKey = normCardKey(rawCardKey);
+          if (!cardKey) return;
           const cur = st.progress[deckId][cardKey];
-          const merged = App.srs.mergeCardEntry(cur, remoteCards[cardKey]);
-          if (merged && (!cur || JSON.stringify(cur) !== JSON.stringify(merged))) {
+          const merged = mergeCardEntrySafe(cur, remoteCards[rawCardKey]);
+          if (
+            merged &&
+            (!cur || JSON.stringify(cur) !== JSON.stringify(merged))
+          ) {
             st.progress[deckId][cardKey] = merged;
             changedCards += 1;
           }
@@ -763,10 +1108,18 @@
       resp.edits.forEach((raw) => {
         const rec = normalize.normalizeWordEditRecord(raw);
         if (!rec) return;
-        const mk = utils.makeEditKey(rec.deck_id, rec.card_key);
+        const dId = normDeckId(rec.deck_id);
+        const cKey = normCardKey(rec.card_key);
+        const cleanRec = Object.assign({}, rec, {
+          deck_id: dId,
+          card_key: cKey,
+        });
+        const mk = utils.makeEditKey(dId, cKey);
         const cur = st.wordEdits[mk];
-        if (!cur || rec.updated_at >= cur.updated_at) {
-          st.wordEdits[mk] = cur ? Object.assign({}, cur, rec) : rec;
+        if (!cur || cleanRec.updated_at >= (cur.updated_at || 0)) {
+          st.wordEdits[mk] = cur
+            ? Object.assign({}, cur, cleanRec)
+            : cleanRec;
         }
       });
     }
@@ -774,6 +1127,19 @@
     App.storage.saveState(st);
     refreshAllLoadedEdits();
     return changedCards;
+  }
+
+  function clearDirtyByCleanMatch(pushedIds) {
+    if (!Array.isArray(pushedIds) || pushedIds.length === 0) return;
+    const st = App.storage.getState();
+    const pushedClean = new Set(pushedIds.map(cleanDeckKey).filter(Boolean));
+    const toRemove = Object.keys(st.dirtyDecks || {}).filter((k) =>
+      pushedClean.has(cleanDeckKey(k))
+    );
+    if (toRemove.length > 0) {
+      App.storage.clearDirtyDecks(toRemove);
+      App.storage.saveState(st);
+    }
   }
 
   function testSync() {
@@ -798,7 +1164,9 @@
         }
         const changed = mergeRemoteResponse(resp);
         setSyncState("ok", "", resp.serverTime || utils.nowSec());
-        emit("app:data-synced", { mode: "pull", changed });
+        const detail = { mode: "pull", changed };
+        emit("app:data-synced", detail);
+        emit("app:sync-done", detail);
         return { resp, changed };
       })
       .catch((err) => {
@@ -823,10 +1191,16 @@
         if (!resp || !resp.ok) {
           throw new Error((resp && resp.error) || "Không đẩy được dữ liệu.");
         }
-        if (pushedIds.length > 0) App.storage.clearDirtyDecks(pushedIds);
+        if (pushedIds.length > 0) clearDirtyByCleanMatch(pushedIds);
         const changed = opts.includePull ? mergeRemoteResponse(resp) : 0;
         setSyncState("ok", "", resp.serverTime || utils.nowSec());
-        emit("app:data-synced", { mode: "push", changed, mergedCards: resp.mergedCards || 0 });
+        const detail = {
+          mode: "push",
+          changed,
+          mergedCards: resp.mergedCards || 0,
+        };
+        emit("app:data-synced", detail);
+        emit("app:sync-done", detail);
         return { resp, changed };
       })
       .catch((err) => {
@@ -844,7 +1218,8 @@
     const st = App.storage.getState();
     const dirtyPayload = buildPushDecksPayload(true);
     const hasDirty = Object.keys(dirtyPayload).length > 0;
-    const since = opts.full || !st.lastSyncAt ? 0 : Math.max(0, st.lastSyncAt - 60);
+    const since =
+      opts.full || !st.lastSyncAt ? 0 : Math.max(0, st.lastSyncAt - 60);
 
     const job = hasDirty
       ? pushAllToSheets({ onlyDirty: true, includePull: true, since })
@@ -861,7 +1236,7 @@
     if (_syncTimer) clearTimeout(_syncTimer);
     _syncTimer = setTimeout(() => {
       syncNow({ full: false }).catch((err) => {
-        console.warn("[Sync] Tu dong dong bo loi:", err.message || err);
+        console.warn("[Sync] Tự động đồng bộ lỗi:", err.message || err);
       });
     }, 1800);
   }
@@ -900,10 +1275,13 @@
       throw new Error("Cả mặt trước và mặt sau đều không được để trống.");
     }
 
-    const editKey = utils.makeEditKey(deckId, card.key);
+    const deck = getDeckById(deckId);
+    const canonDeckId = deck ? deck.id : normDeckId(deckId);
+    const cardKey = normCardKey(card.key);
+    const editKey = utils.makeEditKey(canonDeckId, cardKey);
     const rec = {
-      deck_id: deckId,
-      card_key: card.key,
+      deck_id: canonDeckId,
+      card_key: cardKey,
       front: f,
       back: b,
       updated_at: utils.nowSec(),
@@ -915,8 +1293,9 @@
     App.storage.saveState(st);
 
     applyEditFieldsToCard(card, rec);
-    refreshLoadedEditsForDeck(deckId);
-    emit("app:card-edited", { deckId, cardKey: card.key, edit: rec });
+    refreshLoadedEditsForDeck(canonDeckId);
+    emit("app:card-edited", { deckId: canonDeckId, cardKey, edit: rec });
+    emit("app:data-updated", { source: "word-edit", deckId: canonDeckId, cardKey });
 
     return saveWordEditToServer(rec)
       .then((resp) => ({ rec, synced: Boolean(resp && resp.ok), resp }))
@@ -925,49 +1304,90 @@
 
   function revertEdit(deckId, card) {
     const st = App.storage.getState();
-    const aliases = card.aliases || [card.key];
-    let removedKey = card.key;
+    const deck = getDeckById(deckId);
+    const canonDeckId = deck ? deck.id : normDeckId(deckId);
+    const targetCk = cleanDeckKey(canonDeckId);
+    const targetBaseLower = getDeckBasename(targetCk).toLowerCase();
+    const allowBasenameFallback =
+      Boolean(targetBaseLower) && !isDuplicateBasename(targetBaseLower);
 
-    Object.keys(st.wordEdits).forEach((k) => {
+    const aliasSet = new Set(
+      (card.aliases || [card.key]).map(normCardKey).filter(Boolean)
+    );
+    let removedKey = normCardKey(card.key);
+
+    Object.keys(st.wordEdits || {}).forEach((k) => {
       const rec = st.wordEdits[k];
       if (!rec) return;
-      if (rec.deck_id === deckId && aliases.includes(rec.card_key)) {
-        removedKey = rec.card_key;
+      const recCk = cleanDeckKey(rec.deck_id);
+      const recCardKey = normCardKey(rec.card_key);
+      const sameDeck =
+        recCk === targetCk ||
+        (allowBasenameFallback &&
+          recCk.indexOf("/") === -1 &&
+          recCk.toLowerCase() === targetBaseLower);
+
+      if (sameDeck && aliasSet.has(recCardKey)) {
+        removedKey = recCardKey;
         delete st.wordEdits[k];
       }
     });
+
     App.storage.saveState(st);
     applyEditFieldsToCard(card, null);
-    refreshLoadedEditsForDeck(deckId);
-    emit("app:card-edited", { deckId, cardKey: card.key, edit: null });
+    refreshLoadedEditsForDeck(canonDeckId);
+    emit("app:card-edited", {
+      deckId: canonDeckId,
+      cardKey: normCardKey(card.key),
+      edit: null,
+    });
+    emit("app:data-updated", {
+      source: "word-edit-revert",
+      deckId: canonDeckId,
+      cardKey: normCardKey(card.key),
+    });
 
-    return deleteWordEditOnServer(deckId, removedKey)
+    return deleteWordEditOnServer(canonDeckId, removedKey)
       .then((resp) => ({ synced: Boolean(resp && resp.ok), resp }))
       .catch((err) => ({ synced: false, error: err }));
   }
 
-  /* ==================== THONG KE NHANH ==================== */
+  /* ==================== THỐNG KÊ NHANH ==================== */
 
   function getDeckStats(deckId, nowInput) {
     const deck = getDeckById(deckId);
     if (!deck) return App.srs.computeDeckStatsFromMeta(null, {}, nowInput);
-    return App.srs.computeDeckStatsFromMeta(deck, App.storage.getState().progress, nowInput);
+    return App.srs.computeDeckStatsFromMeta(deck, App.storage.getState().progress, {
+      nowSec: nowInput,
+      allDecks: getAllDecks(),
+    });
   }
 
   function getFolderStats(folderPath, nowInput) {
+    const allDecks = getAllDecks();
     const decks = getDecksInFolderTree(folderPath);
-    return App.srs.computeFolderStats(decks, App.storage.getState().progress, nowInput);
+    return App.srs.computeFolderStats(decks, App.storage.getState().progress, {
+      nowSec: nowInput,
+      allDecks,
+    });
   }
 
   function getGlobalStats(nowInput) {
-    return App.srs.computeGlobalStats(getAllDecks(), App.storage.getState().progress, nowInput);
+    const allDecks = getAllDecks();
+    return App.srs.computeFolderStats(allDecks, App.storage.getState().progress, {
+      nowSec: nowInput,
+      allDecks,
+    });
   }
 
   App.data = {
+    cleanDeckKey,
     getAllDecks,
     getDeckById,
     getChildEntries,
     getDecksInFolderTree,
+    getCachedDeckCards,
+    getLoadedCards: getCachedDeckCards,
     loadDeckCards,
     loadMultipleDecks,
     getCardProgress,
@@ -988,5 +1408,6 @@
     getFolderStats,
     getGlobalStats,
     refreshAllLoadedEdits,
+    refreshLoadedEditsForDeck,
   };
 })();

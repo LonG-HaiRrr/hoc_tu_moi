@@ -1,8 +1,9 @@
 /*
  * js04_audio_edit.js
- * - App.audio: Google TTS (referrerPolicy no-referrer, khong goi currentTime=0 truoc metadata)
- *              + fallback Web Speech API + mo khoa am thanh an toan tren iOS/Safari
- * - App.edit: hop thoai sua tu (#edit-modal), dong bo WORD_EDITS voi Code.gs
+ * - App.audio: Google TTS (referrerPolicy no-referrer, gán playbackRate sau load(),
+ *              sửa lỗi đọc lặp [Kanji]) + fallback Web Speech API + mở khóa iOS/Safari
+ * - App.edit : hộp thoại sửa từ (#edit-modal), đồng bộ WORD_EDITS với Code.gs
+ *              Xuất cả openEditModal(deckId, card, onSaved) lẫn alias open(...) cho js05
  */
 (function () {
   "use strict";
@@ -20,6 +21,15 @@
     safetyTimer: null,
   };
 
+  function clampNum(val, min, max) {
+    if (App.utils && typeof App.utils.clamp === "function") {
+      return App.utils.clamp(val, min, max);
+    }
+    const n = Number(val);
+    if (!Number.isFinite(n)) return min;
+    return Math.min(max, Math.max(min, n));
+  }
+
   function getAudioEl() {
     if (!audioState.el) {
       const a = new Audio();
@@ -30,7 +40,7 @@
     return audioState.el;
   }
 
-  // Lam sach chu truoc khi doc TTS de khong doc dau ngoac / chu thich ngu phap
+  // Làm sạch chữ trước khi đọc TTS để không đọc dấu ngoặc / chú thích / cụm [Kanji] trùng
   function cleanTextForSpeech(rawText, lang) {
     let text = String(rawText || "").trim();
     if (!text) return "";
@@ -42,17 +52,20 @@
 
     const isJa = !lang || String(lang).toLowerCase().startsWith("ja");
     if (isJa) {
-      // Lay dong dau neu con lan ca 2 dong
       text = text.replace(/（[^）]*）/g, " ").replace(/\([^)]*\)/g, " ");
       text = text.replace(/[「」『』【】〜～・]/g, " ");
-      // Neu la "[えきに]つきます[駅に] 着きます" -> giu phan kana dau tien truoc khoang trang kanji lap
-      text = text.replace(/\[([^\]]+)\]/g, (m, inner) =>
-        /[\u3040-\u30ff]/.test(inner) ? inner : " "
-      );
+      // Cụm [駅に] có chứa Kanji -> bỏ để tránh đọc lặp; chỉ giữ cụm thuần kana như [えきに]
+      text = text.replace(/\[([^\]]+)\]/g, (_m, inner) => {
+        if (/[\u4e00-\u9faf]/.test(inner)) return " ";
+        return /[\u3040-\u30ff]/.test(inner) ? inner : " ";
+      });
       text = text.replace(/\s+/g, " ").trim();
-      // Neu phan con lai qua ngan/rong thi quay ve chuoi goc da bo xuong dong
       if (!text) {
-        text = String(rawText || "").replace(/[\r\n]+/g, " ").trim();
+        text = String(rawText || "")
+          .replace(/[\r\n]+/g, " ")
+          .replace(/[\[\]]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
       }
     } else {
       text = text
@@ -109,7 +122,7 @@
           audioState.el.currentTime = 0;
         }
       } catch (_err) {
-        // Bo qua loi trang thai Safari
+        // Bỏ qua lỗi trạng thái Safari
       }
       audioState.el.onended = null;
       audioState.el.onerror = null;
@@ -119,12 +132,11 @@
         window.speechSynthesis.cancel();
       }
     } catch (_err) {
-      // Bo qua
+      // Bỏ qua
     }
     setButtonPlaying(null, false);
   }
 
-  // Chi dat unlocked = true khi trinh duyet thuc su cho phep play() thanh cong
   function unlockAudio() {
     if (audioState.unlocked) return;
     const el = getAudioEl();
@@ -154,6 +166,7 @@
       if (token !== audioState.playToken) return resolve(false);
 
       const el = getAudioEl();
+      const safeRate = clampNum(rate || 1.0, 0.6, 1.5);
       const tl = String(lang || "ja-JP").toLowerCase().startsWith("vi")
         ? "vi"
         : "ja";
@@ -175,24 +188,32 @@
       };
 
       el.onended = () => finish(true);
-      el.onerror = () => finish(false, new Error("Không tải được luồng Google TTS"));
+      el.onerror = () =>
+        finish(false, new Error("Không tải được luồng Google TTS"));
 
       try {
         el.pause();
         el.muted = false;
         el.referrerPolicy = "no-referrer";
         el.src = url;
-        el.playbackRate = App.utils.clamp(rate || 1.0, 0.6, 1.5);
-        // KHONG goi el.currentTime = 0 ngay sau khi doi src de tranh InvalidStateError tren Safari/iOS
+        // Gán tốc độ sau load() vì load() trên một số trình duyệt reset playbackRate về 1.0
         el.load();
+        el.defaultPlaybackRate = safeRate;
+        el.playbackRate = safeRate;
 
         audioState.safetyTimer = setTimeout(() => {
           finish(false, new Error("Quá thời gian phát Google TTS"));
         }, 9000);
 
         const playPromise = el.play();
-        if (playPromise && typeof playPromise.catch === "function") {
-          playPromise.catch((err) => finish(false, err));
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise
+            .then(() => {
+              if (token === audioState.playToken) {
+                el.playbackRate = safeRate;
+              }
+            })
+            .catch((err) => finish(false, err));
         }
       } catch (err) {
         finish(false, err);
@@ -230,7 +251,10 @@
   function speakViaWebSpeech(cleanText, lang, rate, token) {
     return new Promise((resolve, reject) => {
       if (token !== audioState.playToken) return resolve(false);
-      if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") {
+      if (
+        !window.speechSynthesis ||
+        typeof SpeechSynthesisUtterance !== "function"
+      ) {
         return reject(new Error("Trình duyệt không hỗ trợ Web Speech."));
       }
 
@@ -247,12 +271,16 @@
         window.speechSynthesis.cancel();
         const utt = new SpeechSynthesisUtterance(cleanText);
         utt.lang = lang || "ja-JP";
-        utt.rate = App.utils.clamp(rate || 1.0, 0.6, 1.5);
+        utt.rate = clampNum(rate || 1.0, 0.6, 1.5);
         const voice = pickVoice(utt.lang);
         if (voice) utt.voice = voice;
 
         utt.onend = () => finish(true);
-        utt.onerror = (ev) => finish(false, new Error(ev && ev.error ? ev.error : "speech_error"));
+        utt.onerror = (ev) =>
+          finish(
+            false,
+            new Error(ev && ev.error ? ev.error : "speech_error")
+          );
 
         audioState.safetyTimer = setTimeout(() => {
           finish(true);
@@ -269,7 +297,8 @@
     const opts = options || {};
     const lang = opts.lang || "ja-JP";
     const st = App.storage.getState();
-    const rate = opts.rate !== undefined ? opts.rate : st.settings.ttsRate || 1.0;
+    const rate =
+      opts.rate !== undefined ? opts.rate : st.settings.ttsRate || 1.0;
     const engine = opts.engine || st.settings.ttsEngine || "auto";
     const btn = opts.button || null;
     const silentFail = Boolean(opts.silentFail);
@@ -306,7 +335,7 @@
       .catch((err) => {
         if (token === audioState.playToken) {
           setButtonPlaying(null, false);
-          if (!silentFail) {
+          if (!silentFail && App.ui) {
             App.ui.toast("Không phát được âm thanh trên thiết bị này.", "error");
           }
           console.warn("[Audio]", err);
@@ -315,7 +344,7 @@
       });
   }
 
-  /* ==================== MODAL SUA TU VUNG ==================== */
+  /* ==================== MODAL SỬA TỪ VỰNG ==================== */
 
   const editState = {
     deckId: null,
@@ -349,7 +378,10 @@
     if (els.btnCancel) els.btnCancel.addEventListener("click", close);
 
     els.modal.addEventListener("click", (ev) => {
-      if (ev.target === els.modal || ev.target.classList.contains("modal-backdrop")) {
+      if (
+        ev.target === els.modal ||
+        ev.target.classList.contains("modal-backdrop")
+      ) {
         close();
       }
     });
@@ -377,10 +409,10 @@
           )
           .then((res) => {
             App.ui.toast(
-              res.synced
+              res && res.synced
                 ? "Đã lưu & gửi lên Google Sheets (WORD_EDITS)."
                 : "Đã lưu cục bộ (chưa gửi được lên Sheets).",
-              res.synced ? "ok" : "info"
+              res && res.synced ? "ok" : "info"
             );
             if (typeof editState.onSaved === "function") {
               editState.onSaved(editState.card);
@@ -388,7 +420,10 @@
             close();
           })
           .catch((err) => {
-            App.ui.toast(err.message || "Không lưu được bản sửa.", "error");
+            App.ui.toast(
+              (err && err.message) || "Không lưu được bản sửa.",
+              "error"
+            );
           })
           .finally(() => {
             els.btnSave.disabled = false;
@@ -400,11 +435,11 @@
       els.btnRevert.addEventListener("click", () => {
         if (!editState.deckId || !editState.card) return;
         els.btnRevert.disabled = true;
-        App.data
-          .revertEdit(editState.deckId, editState.card)
+        Promise.resolve()
+          .then(() => App.data.revertEdit(editState.deckId, editState.card))
           .then((res) => {
             App.ui.toast(
-              res.synced
+              res && res.synced
                 ? "Đã khôi phục gốc và xóa bản chờ trên Sheets."
                 : "Đã khôi phục gốc trên máy.",
               "info"
@@ -413,6 +448,12 @@
               editState.onSaved(editState.card);
             }
             close();
+          })
+          .catch((err) => {
+            App.ui.toast(
+              (err && err.message) || "Không khôi phục được bản gốc.",
+              "error"
+            );
           })
           .finally(() => {
             els.btnRevert.disabled = false;
@@ -435,12 +476,15 @@
     editState.onSaved = typeof onSaved === "function" ? onSaved : null;
 
     if (els.meta) {
-      els.meta.textContent = deckId + " • key: " + card.key;
+      els.meta.textContent = deckId + " • key: " + (card.key || card.cardKey || "");
     }
     if (els.front) els.front.value = card.front || card.origFront || "";
     if (els.back) els.back.value = card.back || card.origBack || "";
     if (els.btnRevert) {
-      els.btnRevert.classList.toggle("hidden", !card.isEdited && !card.editRecord);
+      els.btnRevert.classList.toggle(
+        "hidden",
+        !card.isEdited && !card.editRecord
+      );
     }
 
     App.ui.openModal("edit-modal");
@@ -449,14 +493,24 @@
     }
   }
 
+  // Hỗ trợ cả App.edit.open({ deckId, card, onSaved }) từ js05 lẫn tham số rời
+  function open(arg1, cardArg, onSavedArg) {
+    if (arg1 && typeof arg1 === "object" && arg1.deckId) {
+      return openEditModal(arg1.deckId, arg1.card, arg1.onSaved);
+    }
+    return openEditModal(arg1, cardArg, onSavedArg);
+  }
+
   App.audio = {
     cleanTextForSpeech,
     unlockAudio,
     speak,
+    playText: (text, lang) => speak(text, { lang: lang || "ja-JP" }),
     stop: stopAudio,
   };
 
   App.edit = {
+    open,
     openEditModal,
     bindEditModalEvents,
   };

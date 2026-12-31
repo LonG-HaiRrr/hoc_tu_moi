@@ -1,9 +1,10 @@
 /*
  * js01_config_storage.js
- * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, bảng font, giới hạn SRS, SUBSTEP_LEVELS)
- * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, lọc URL)
- * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold, progress đúng 10 trường Code.gs,
- *              fallback interval phân biệt bước 1/2 & 2/2 ở Lv5/Lv6/Lv8, wordEdits, customDecks)
+ * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, bảng font, giới hạn SRS, SUBSTEP_LEVELS đủ 7 bậc)
+ * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, cleanDeckKey, lọc URL,
+ *          normalizeSubstepRep, formatLevelStep, getDefaultIntervalDays cho đủ 16 nấc Lv0..Lv10)
+ * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold, progress đúng 10 trường Code.gs + gộp khóa cleanDeckKey,
+ *              wordEdits, customDecks)
  * - storage (loadState, saveState, dirtyDecks, backup/export, luôn lấy trực tiếp DEFAULT_SYNC_URL)
  * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ + font/độ đậm dòng 1 & 2, chuyển màn hình, modal, hiện URL mặc định)
  */
@@ -14,7 +15,8 @@
 
   const LEVELS = [0, 1, 2, 3, 5, 6, 8, 9, 10];
   const LEARNED_LEVELS = [1, 2, 3, 5, 6, 8, 9, 10];
-  const SUBSTEP_LEVELS = [3, 5, 6, 8];
+  // Đủ 7 bậc có 2 bước 1/2 & 2/2 (trừ Lv0 và Lv10)
+  const SUBSTEP_LEVELS = [1, 2, 3, 5, 6, 8, 9];
   const SESSION_SIZES = ["10", "15", "20", "25", "30", "40", "50", "all"];
   const QUIZ_MODES = ["ja_to_vi", "vi_to_ja", "mixed"];
   const SORT_MODES = ["due_first", "name_asc", "progress_asc", "new_first"];
@@ -117,6 +119,15 @@
       return Math.min(max, Math.max(min, n));
     },
 
+    normalizeUnicode(val) {
+      if (val === null || val === undefined) return "";
+      let s = String(val);
+      if (typeof s.normalize === "function") {
+        s = s.normalize("NFC");
+      }
+      return s.trim();
+    },
+
     normalizeText(val) {
       if (val === null || val === undefined) return "";
       let s = String(val)
@@ -160,6 +171,14 @@
         .replace(/^\/+|\/+$/g, "");
     },
 
+    // Chuẩn hóa ID bài để so khớp & lưu đồng nhất (bỏ tiền tố data/ và đuôi .json, giữ nguyên hoa/thường)
+    cleanDeckKey(rawDeckId) {
+      let s = utils.normalizePath(utils.normalizeUnicode(rawDeckId || ""));
+      if (!s) return "";
+      s = s.replace(/^data\//i, "").replace(/\.json$/i, "");
+      return utils.normalizePath(s);
+    },
+
     makeEditKey(deckId, cardKey) {
       return String(deckId || "").trim() + "||" + String(cardKey || "").trim();
     },
@@ -171,6 +190,37 @@
       if (n === 7) return 6;
       if (n >= 10) return 10;
       return LEVELS.includes(n) ? n : 1;
+    },
+
+    // Chuẩn hóa rep thành 1 (bước 1/2) hoặc 2 (bước 2/2) cho 7 bậc có bước con; Lv0 và Lv10 = 0
+    normalizeSubstepRep(lv, rawRep) {
+      const cleanLv = utils.normalizeLevelNumber(lv);
+      if (!SUBSTEP_LEVELS.includes(cleanLv)) return 0;
+      const n = Math.floor(Number(rawRep) || 0);
+      return n >= 2 ? 2 : 1;
+    },
+
+    // Khoảng ôn mặc định thống nhất cho đủ 16 nấc (Lv0, Lv1 1/2..Lv9 2/2, Lv10)
+    getDefaultIntervalDays(lv, rep) {
+      const cleanLv = utils.normalizeLevelNumber(lv);
+      const step = utils.normalizeSubstepRep(cleanLv, rep);
+      if (cleanLv === 0) return 0;
+      if (cleanLv === 1) return step >= 2 ? utils.minutesToDays4(25) : utils.minutesToDays4(20);
+      if (cleanLv === 2) return step >= 2 ? utils.minutesToDays4(45) : utils.minutesToDays4(30);
+      if (cleanLv === 3) return step >= 2 ? utils.minutesToDays4(360) : utils.minutesToDays4(60);
+      if (cleanLv === 5) return step >= 2 ? 1.5 : 1;
+      if (cleanLv === 6) return step >= 2 ? 3.5 : 3;
+      if (cleanLv === 8) return step >= 2 ? 5.5 : 5;
+      if (cleanLv === 9) return step >= 2 ? 9 : 8;
+      return 10;
+    },
+
+    // Nhãn thống nhất: "Lv0", "Lv1 1/2", "Lv1 2/2", ..., "Lv9 2/2", "Lv10"
+    formatLevelStep(lv, rep) {
+      const cleanLv = utils.normalizeLevelNumber(lv);
+      if (!SUBSTEP_LEVELS.includes(cleanLv)) return "Lv" + cleanLv;
+      const step = utils.normalizeSubstepRep(cleanLv, rep);
+      return "Lv" + cleanLv + " " + step + "/2";
     },
 
     safeJsonParse(text, fallback) {
@@ -435,14 +485,11 @@
       };
     }
 
+    // Chuẩn hóa rep theo đủ 7 bậc có bước con 1/2 (rep=1) & 2/2 (rep=2); Lv10 => 0
+    rep = utils.normalizeSubstepRep(lv, rep);
+
     if (interval <= 0) {
-      if (lv === 1) interval = utils.minutesToDays4(20);
-      else if (lv === 2 || lv === 3) interval = utils.minutesToDays4(30);
-      else if (lv === 5) interval = rep >= 2 ? 1.5 : 1;
-      else if (lv === 6) interval = rep >= 2 ? 3.5 : 3;
-      else if (lv === 8) interval = rep >= 2 ? 5.5 : 5;
-      else if (lv === 9) interval = 8;
-      else interval = 10;
+      interval = utils.getDefaultIntervalDays(lv, rep);
     }
 
     if (due <= 0) {
@@ -489,19 +536,47 @@
     );
   }
 
+  // Đồng nhất thuật toán merge với mergeCardEntry_ trong Code.gs + chặn Lv0 ghi đè từ đã học
+  function mergeCardEntry(existing, incoming) {
+    const cur = existing ? normalizeCardEntry(existing) : null;
+    const inc = incoming ? normalizeCardEntry(incoming) : null;
+    if (!inc) return cur;
+    if (!cur) return inc;
+
+    const curStudied = isStudiedEntry(cur);
+    const incStudied = isStudiedEntry(inc);
+    if (curStudied && !incStudied) return cur;
+    if (incStudied && !curStudied) return inc;
+
+    if (inc.lastRev > cur.lastRev) return inc;
+    if (inc.lastRev < cur.lastRev) return cur;
+    if (inc.lv !== cur.lv) return inc.lv > cur.lv ? inc : cur;
+    if (inc.rep !== cur.rep) return inc.rep > cur.rep ? inc : cur;
+    if (inc.due !== cur.due) return inc.due > cur.due ? inc : cur;
+    if (inc.okCount + inc.wrongCount !== cur.okCount + cur.wrongCount) {
+      return inc.okCount + inc.wrongCount > cur.okCount + cur.wrongCount
+        ? inc
+        : cur;
+    }
+    return inc;
+  }
+
   // Hỗ trợ cả progress lồng { [deckId]: { [cardKey]: entry } } (Code.gs) lẫn phẳng "deckId::cardKey" (cũ)
+  // Chuẩn hóa NFC + cleanDeckKey và gộp an toàn khi 2 khóa trùng nhau sau chuẩn hóa
   function normalizeProgressMap(raw) {
     const out = {};
     if (!raw || typeof raw !== "object") return out;
 
     const addEntry = (deckId, cardKey, entryRaw) => {
-      const dId = String(deckId || "").trim();
-      const cKey = String(cardKey || "").trim();
+      const dId = utils.cleanDeckKey(deckId || "");
+      const cKey = utils.normalizeUnicode(cardKey || "");
       if (!dId || !cKey) return;
       const clean = normalizeCardEntry(entryRaw);
       if (!clean) return;
       if (!out[dId]) out[dId] = {};
-      out[dId][cKey] = clean;
+      out[dId][cKey] = out[dId][cKey]
+        ? mergeCardEntry(out[dId][cKey], clean)
+        : clean;
     };
 
     Object.keys(raw).forEach((k) => {
@@ -619,7 +694,9 @@
     base.dirtyDecks = {};
     if (src.dirtyDecks && typeof src.dirtyDecks === "object") {
       Object.keys(src.dirtyDecks).forEach((dId) => {
-        if (src.dirtyDecks[dId]) base.dirtyDecks[dId] = true;
+        if (!src.dirtyDecks[dId]) return;
+        const cleanId = utils.cleanDeckKey(dId);
+        if (cleanId) base.dirtyDecks[cleanId] = true;
       });
     }
 
@@ -643,31 +720,6 @@
     base.updatedAt = utils.toUnixSec(src.updatedAt);
 
     return base;
-  }
-
-  // Đồng nhất thuật toán merge với mergeCardEntry_ trong Code.gs + chặn Lv0 ghi đè từ đã học
-  function mergeCardEntry(existing, incoming) {
-    const cur = existing ? normalizeCardEntry(existing) : null;
-    const inc = incoming ? normalizeCardEntry(incoming) : null;
-    if (!inc) return cur;
-    if (!cur) return inc;
-
-    const curStudied = isStudiedEntry(cur);
-    const incStudied = isStudiedEntry(inc);
-    if (curStudied && !incStudied) return cur;
-    if (incStudied && !curStudied) return inc;
-
-    if (inc.lastRev > cur.lastRev) return inc;
-    if (inc.lastRev < cur.lastRev) return cur;
-    if (inc.lv !== cur.lv) return inc.lv > cur.lv ? inc : cur;
-    if (inc.rep !== cur.rep) return inc.rep > cur.rep ? inc : cur;
-    if (inc.due !== cur.due) return inc.due > cur.due ? inc : cur;
-    if (inc.okCount + inc.wrongCount !== cur.okCount + cur.wrongCount) {
-      return inc.okCount + inc.wrongCount > cur.okCount + cur.wrongCount
-        ? inc
-        : cur;
-    }
-    return inc;
   }
 
   function mergeStateInto(target, incoming) {
@@ -733,6 +785,10 @@
       }
       const parsed = utils.safeJsonParse(rawText, null);
       _stateCache = normalizeState(parsed);
+      // Tránh kẹt nút Đồng bộ ở trạng thái "syncing" nếu reload giữa chừng
+      if (_stateCache.lastSyncStatus === "syncing") {
+        _stateCache.lastSyncStatus = "idle";
+      }
       return _stateCache;
     } catch (_err) {
       _stateCache = createDefaultState();
@@ -773,9 +829,10 @@
   }
 
   function markDeckDirty(deckId) {
-    if (!deckId) return;
+    const cleanId = utils.cleanDeckKey(deckId);
+    if (!cleanId) return;
     const st = getState();
-    st.dirtyDecks[String(deckId).trim()] = true;
+    st.dirtyDecks[cleanId] = true;
   }
 
   function clearDirtyDecks(deckIds) {
@@ -785,7 +842,9 @@
       return;
     }
     deckIds.forEach((id) => {
-      delete st.dirtyDecks[String(id).trim()];
+      const cleanId = utils.cleanDeckKey(id);
+      if (cleanId) delete st.dirtyDecks[cleanId];
+      delete st.dirtyDecks[String(id || "").trim()];
     });
   }
 

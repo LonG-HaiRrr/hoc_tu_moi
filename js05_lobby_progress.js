@@ -1,165 +1,739 @@
 /*
  * js05_lobby_progress.js
- * - App.lobby: Sanh Thu vien (cay thu muc, KPI tong, tim kiem, sap xep, thanh tien do 4 doan,
- *              on tap ca thu muc / toan cuc, trang thai dong bo)
- * - App.progress: Man Tien do tu vung (loc theo pham vi/trang thai/9 bac + buoc con 1/2 & 2/2
- *                 cho Lv3/Lv5/Lv6/Lv8, tim kiem khong lag, phan trang, nut +/- tang giam tung buoc,
- *                 loa, sua tu)
+ * - Quản lý sảnh thư viện (#screen-lobby) và màn tiến độ (#screen-progress) khớp 100% ID của index.html
+ * - Tự động nạp nền (non-blocking, tối đa 3 luồng) JSON của bài đã có tiến độ
+ * - Dùng chung cache với App.data.getCachedDeckCards + 1 nguồn số liệu duy nhất qua App.srs
+ * - Click cả khối div .folder-card / .deck-card để mở; nút con bên trong chỉ nhận đúng thao tác nút đó
+ * - KPI #kpi-mastered hiển thị % Vững (Lv8–10) đúng nhãn trong index.html
+ * - Màn Tiến độ: dropdown #progress-scope, #progress-status, #progress-level-pills, #progress-more-wrap,
+ *   nút #btn-progress-quiz-filtered, chỉnh bậc tay đủ 16 nấc qua App.srs.getStepOptions()
+ * - Xóa bài tự nhập hỗ trợ cả ID "custom/..." (js03) lẫn "custom:..."
  */
 (function () {
   "use strict";
 
   const App = (window.App = window.App || {});
-  const utils = App.utils;
-  const ui = App.ui;
-  const srs = App.srs;
 
-  const PAGE_SIZE = 80;
+  const PRELOAD_CONCURRENCY = 3;
+  const PRELOAD_RETRY_COOLDOWN_MS = 60000;
+  const RENDER_DEBOUNCE_MS = 140;
+  const PROGRESS_PAGE_SIZE = 120;
 
-  function renderProgressBarHtml(stats, compact) {
-    const seg = (stats && stats.segPcts) || srs.getProgressBarSegments(stats);
-    const cls = compact ? "srs-bar srs-bar-sm" : "srs-bar";
+  // ===== STATE NỘI BỘ =====
+  const state = {
+    initialized: false,
+    currentPath: "",
+    searchQuery: "",
+    sortMode: "due_first",
+    dueOnly: false,
+
+    loadedCardsByDeck: Object.create(null), // fallback cache theo cleanDeckKey
+    inFlightDeckLoads: Object.create(null),
+    failedDeckLoads: Object.create(null),
+    preloadQueued: false,
+    preloadRunning: false,
+    preloadTimer: null,
+    renderTimer: null,
+
+    // Màn Tiến độ
+    progressScope: { type: "all", path: "", deckId: "", title: "Tất cả từ vựng" },
+    progressItems: [],
+    progressStatusFilter: "all", // "all" | "due" | "new" | "learning" | "known" | "mastered"
+    progressLevelFilter: "all", // "all" | "due" | "hard" | "0" | "1" | ... | "10"
+    progressSearch: "",
+    progressSort: "due_first",
+    progressPageLimit: PROGRESS_PAGE_SIZE,
+    progressLoading: false,
+    progressLoadToken: 0,
+    progressReturnPath: "",
+  };
+
+  // ===== HELPERS TRUY CẬP MODULE =====
+  function getCfg() {
+    return App.CFG || {};
+  }
+
+  function getUtils() {
+    return App.utils || {};
+  }
+
+  function getSrs() {
+    return App.srs;
+  }
+
+  function getStorage() {
+    return App.storage;
+  }
+
+  function getUi() {
+    return App.ui;
+  }
+
+  function esc(str) {
+    const ui = getUi();
+    if (ui && typeof ui.escapeHtml === "function") return ui.escapeHtml(str);
+    return String(str === null || str === undefined ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function cleanDeckKey(raw) {
+    if (App.data && typeof App.data.cleanDeckKey === "function") {
+      return App.data.cleanDeckKey(raw);
+    }
+    const srs = getSrs();
+    if (srs && typeof srs.cleanDeckKey === "function") {
+      return srs.cleanDeckKey(raw);
+    }
+    const utils = getUtils();
+    if (utils && typeof utils.cleanDeckKey === "function") {
+      return utils.cleanDeckKey(raw);
+    }
+    return String(raw || "")
+      .normalize("NFC")
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\.\/+/, "")
+      .replace(/\/{2,}/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^data\//i, "")
+      .replace(/\.json$/i, "")
+      .replace(/^\/+|\/+$/g, "");
+  }
+
+  function normalizeFolderPath(raw) {
+    const utils = getUtils();
+    const s = String(raw || "").replace(/\\/g, "/");
+    const n = typeof s.normalize === "function" ? s.normalize("NFC") : s;
+    if (utils && typeof utils.normalizePath === "function") {
+      return utils.normalizePath(n);
+    }
+    return n
+      .trim()
+      .replace(/^\.\/+/, "")
+      .replace(/\/{2,}/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+  }
+
+  function normalizeTextKey(raw) {
+    const utils = getUtils();
+    if (utils && typeof utils.normalizeKeyText === "function") {
+      return utils.normalizeKeyText(raw);
+    }
+    const s = String(raw || "");
+    const n = typeof s.normalize === "function" ? s.normalize("NFC") : s;
+    return n.toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  function naturalCompare(a, b) {
+    const utils = getUtils();
+    if (utils && typeof utils.naturalCompare === "function") {
+      return utils.naturalCompare(a, b);
+    }
+    return String(a || "").localeCompare(String(b || ""), "vi", {
+      numeric: true,
+      sensitivity: "base",
+    });
+  }
+
+  function nowSec() {
+    const utils = getUtils();
+    if (utils && typeof utils.nowSec === "function") return utils.nowSec();
+    return Math.floor(Date.now() / 1000);
+  }
+
+  function formatPct(num, den) {
+    if (!den || den <= 0) return "0%";
+    const pct = Math.round((num / den) * 1000) / 10;
+    return (Number.isInteger(pct) ? String(pct) : pct.toFixed(1)) + "%";
+  }
+
+  function getSolidCount(stats) {
+    const byLv = (stats && stats.byLevel) || {};
+    return (byLv[8] || 0) + (byLv[9] || 0) + (byLv[10] || 0);
+  }
+
+  function getAppState() {
+    const st = getStorage();
+    if (st && typeof st.getState === "function") return st.getState();
+    return { progress: {}, wordEdits: {}, customDecks: [], settings: {} };
+  }
+
+  function getLevels() {
+    const srs = getSrs();
+    const cfg = getCfg();
     return (
-      '<div class="' +
-      cls +
-      '" role="img" aria-label="Tiến độ học">' +
-      '<span class="srs-seg seg-mastered" style="width:' +
-      seg.mastered.toFixed(2) +
-      '%"></span>' +
-      '<span class="srs-seg seg-known" style="width:' +
-      seg.known.toFixed(2) +
-      '%"></span>' +
-      '<span class="srs-seg seg-mid" style="width:' +
-      seg.mid.toFixed(2) +
-      '%"></span>' +
-      '<span class="srs-seg seg-lv1" style="width:' +
-      seg.lv1.toFixed(2) +
-      '%"></span>' +
+      (srs && srs.LEVELS) ||
+      cfg.LEVELS || [0, 1, 2, 3, 5, 6, 8, 9, 10]
+    );
+  }
+
+  function getLearnedLevels() {
+    const srs = getSrs();
+    const cfg = getCfg();
+    return (
+      (srs && srs.LEARNED_LEVELS) ||
+      cfg.LEARNED_LEVELS || [1, 2, 3, 5, 6, 8, 9, 10]
+    );
+  }
+
+  function getLevelMeta(lv, rep) {
+    const srs = getSrs();
+    if (srs && typeof srs.getLevelMeta === "function") {
+      return srs.getLevelMeta(lv, rep);
+    }
+    const n = Number(lv) || 0;
+    return {
+      lv: n,
+      label: "Lv" + n,
+      shortLabel: "Lv" + n,
+      color: "#64748b",
+      bg: "rgba(100,116,139,0.16)",
+      badge: "Lv" + n,
+    };
+  }
+
+  function getDeckId(deck) {
+    if (!deck) return "";
+    if (typeof deck === "string") return deck;
+    return deck.id || deck.deckId || deck.path || deck.file || "";
+  }
+
+  function getDeckFolderPath(deck) {
+    if (!deck || typeof deck !== "object") return "";
+    const explicit =
+      deck.groupPath !== undefined
+        ? deck.groupPath
+        : deck.folder !== undefined
+        ? deck.folder
+        : deck.group !== undefined
+        ? deck.group
+        : null;
+    if (explicit !== null) return normalizeFolderPath(explicit);
+
+    const ck = cleanDeckKey(getDeckId(deck));
+    const idx = ck.lastIndexOf("/");
+    return idx >= 0 ? ck.slice(0, idx) : "";
+  }
+
+  function getDeckTitle(deck) {
+    if (!deck || typeof deck !== "object") return "";
+    if (deck.name) return String(deck.name);
+    if (deck.title) return String(deck.title);
+    const ck = cleanDeckKey(getDeckId(deck));
+    const idx = ck.lastIndexOf("/");
+    return idx >= 0 ? ck.slice(idx + 1) : ck;
+  }
+
+  function isCustomDeck(deck) {
+    if (!deck) return false;
+    const id = getDeckId(deck);
+    return Boolean(
+      deck.isCustom || deck.source === "import" || /^custom[/:]/i.test(id)
+    );
+  }
+
+  // ===== ĐỌC & CHUẨN HÓA DANH SÁCH BÀI HỌC =====
+  function getAllDecks() {
+    let raw = [];
+    if (App.data && typeof App.data.getAllDecks === "function") {
+      try {
+        const list = App.data.getAllDecks();
+        if (Array.isArray(list)) return list;
+      } catch (_err) {
+        // Fallback nếu js03 chưa sẵn sàng
+      }
+    }
+
+    const idx = window.DECK_INDEX || window.DECKS_INDEX || {};
+    if (Array.isArray(idx)) raw = raw.concat(idx);
+    else if (Array.isArray(idx.decks)) raw = raw.concat(idx.decks);
+    else if (Array.isArray(window.DECKS_DATA)) raw = raw.concat(window.DECKS_DATA);
+
+    const appState = getAppState();
+    if (Array.isArray(appState.customDecks) && appState.customDecks.length > 0) {
+      raw = raw.concat(appState.customDecks);
+    }
+
+    const seen = new Map();
+    raw.forEach((d) => {
+      if (!d || typeof d !== "object") return;
+      const ck = cleanDeckKey(getDeckId(d));
+      if (!ck) return;
+      if (!seen.has(ck)) seen.set(ck, d);
+    });
+    return Array.from(seen.values());
+  }
+
+  function findDeckMeta(deckId, allDecks) {
+    const ck = cleanDeckKey(deckId);
+    if (!ck) return null;
+    const list = Array.isArray(allDecks) ? allDecks : getAllDecks();
+    for (let i = 0; i < list.length; i += 1) {
+      if (cleanDeckKey(getDeckId(list[i])) === ck) return list[i];
+    }
+    return null;
+  }
+
+  function collectAllFolderPaths(allDecks) {
+    const set = new Set();
+    (allDecks || []).forEach((deck) => {
+      const fp = getDeckFolderPath(deck);
+      if (!fp) return;
+      const parts = fp.split("/").filter(Boolean);
+      let acc = "";
+      parts.forEach((seg) => {
+        acc = acc ? acc + "/" + seg : seg;
+        set.add(acc);
+      });
+    });
+    return Array.from(set).sort(naturalCompare);
+  }
+
+  function splitFrontFields(rawFront) {
+    const text = String(rawFront || "")
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .replace(/\\r\\n|\\r|\\n/g, "\n")
+      .trim();
+    if (!text) return { main: "", sub: "", combined: "" };
+    const parts = text
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      main: parts[0] || "",
+      sub: parts.slice(1).join(" • "),
+      combined: parts.join("\n"),
+    };
+  }
+
+  // ===== CACHE THẺ BÀI (ƯU TIÊN DÙNG CHUNG TỪ App.data) =====
+  function getCachedCards(deckMetaOrId) {
+    const id =
+      typeof deckMetaOrId === "string" ? deckMetaOrId : getDeckId(deckMetaOrId);
+    const ck = cleanDeckKey(id);
+    if (!ck) return null;
+
+    if (App.data) {
+      try {
+        let ext = null;
+        if (typeof App.data.getCachedDeckCards === "function") {
+          ext = App.data.getCachedDeckCards(id);
+        } else if (typeof App.data.getLoadedCards === "function") {
+          ext = App.data.getLoadedCards(id);
+        }
+        if (Array.isArray(ext) && ext.length > 0) {
+          state.loadedCardsByDeck[ck] = ext;
+          return ext;
+        }
+      } catch (_err) {
+        // Fallback đọc cache nội bộ
+      }
+    }
+
+    if (
+      Array.isArray(state.loadedCardsByDeck[ck]) &&
+      state.loadedCardsByDeck[ck].length > 0
+    ) {
+      return state.loadedCardsByDeck[ck];
+    }
+
+    if (
+      deckMetaOrId &&
+      typeof deckMetaOrId === "object" &&
+      Array.isArray(deckMetaOrId.cards) &&
+      deckMetaOrId.cards.length > 0
+    ) {
+      state.loadedCardsByDeck[ck] = deckMetaOrId.cards;
+      return deckMetaOrId.cards;
+    }
+
+    return null;
+  }
+
+  function setLoadedCards(deckId, cards) {
+    const ck = cleanDeckKey(deckId);
+    if (!ck || !Array.isArray(cards) || cards.length === 0) return;
+    state.loadedCardsByDeck[ck] = cards;
+    delete state.failedDeckLoads[ck];
+  }
+
+  function invalidateLoadedCards(deckId) {
+    if (!deckId) {
+      state.loadedCardsByDeck = Object.create(null);
+      state.failedDeckLoads = Object.create(null);
+      return;
+    }
+    const ck = cleanDeckKey(deckId);
+    if (ck) {
+      delete state.loadedCardsByDeck[ck];
+      delete state.failedDeckLoads[ck];
+    }
+  }
+
+  function buildCombinedLoadedCardsMap(allDecks) {
+    const out = Object.create(null);
+    const list = Array.isArray(allDecks) ? allDecks : [];
+    list.forEach((d) => {
+      const ck = cleanDeckKey(getDeckId(d));
+      if (!ck || out[ck]) return;
+      const cards = getCachedCards(d);
+      if (cards && cards.length > 0) {
+        out[ck] = cards;
+      }
+    });
+    Object.keys(state.loadedCardsByDeck).forEach((ck) => {
+      if (
+        !out[ck] &&
+        Array.isArray(state.loadedCardsByDeck[ck]) &&
+        state.loadedCardsByDeck[ck].length > 0
+      ) {
+        out[ck] = state.loadedCardsByDeck[ck];
+      }
+    });
+    return out;
+  }
+
+  async function loadDeckCards(deckMetaOrId, options) {
+    const opts = options || {};
+    const allDecks = opts.allDecks || getAllDecks();
+    const deckMeta =
+      typeof deckMetaOrId === "object" && deckMetaOrId
+        ? deckMetaOrId
+        : findDeckMeta(deckMetaOrId, allDecks) || {
+            id: String(deckMetaOrId || ""),
+          };
+    const deckId = getDeckId(deckMeta);
+    const ck = cleanDeckKey(deckId);
+    if (!ck) return [];
+
+    if (!opts.force) {
+      const cached = getCachedCards(deckMeta);
+      if (cached && cached.length > 0) return cached;
+    }
+
+    if (state.inFlightDeckLoads[ck]) {
+      return state.inFlightDeckLoads[ck];
+    }
+
+    const promise = (async () => {
+      try {
+        let cards = [];
+        if (App.data && typeof App.data.loadDeckCards === "function") {
+          const res = await App.data.loadDeckCards(
+            deckId,
+            Boolean(opts.force)
+          );
+          if (Array.isArray(res)) cards = res;
+        }
+        if (cards.length > 0) {
+          state.loadedCardsByDeck[ck] = cards;
+          delete state.failedDeckLoads[ck];
+          return cards;
+        }
+        state.failedDeckLoads[ck] = Date.now();
+        return [];
+      } catch (_err) {
+        state.failedDeckLoads[ck] = Date.now();
+        return [];
+      } finally {
+        delete state.inFlightDeckLoads[ck];
+      }
+    })();
+
+    state.inFlightDeckLoads[ck] = promise;
+    return promise;
+  }
+
+  // ===== TỰ NẠP NỀN CÁC BÀI ĐÃ CÓ TIẾN ĐỘ (NON-BLOCKING) =====
+  function deckHasAnyProgress(deckMeta, progressMap, allDecks) {
+    const srs = getSrs();
+    const deckId = getDeckId(deckMeta);
+    if (!srs || !deckId || !progressMap) return false;
+    const info = srs.getMergedDeckProgressInfo(deckId, progressMap, allDecks);
+    if (!info || !info.cardsMap) return false;
+    const keys = Object.keys(info.cardsMap);
+    for (let i = 0; i < keys.length; i += 1) {
+      const entry = info.cardsMap[keys[i]];
+      if (entry && entry.lv >= 1) return true;
+    }
+    return false;
+  }
+
+  function scheduleRenderSoon() {
+    if (state.renderTimer) return;
+    state.renderTimer = setTimeout(() => {
+      state.renderTimer = null;
+      refreshVisibleScreen();
+    }, RENDER_DEBOUNCE_MS);
+  }
+
+  function scheduleBackgroundPreload(delayMs) {
+    if (state.preloadTimer) clearTimeout(state.preloadTimer);
+    state.preloadTimer = setTimeout(
+      () => {
+        state.preloadTimer = null;
+        preloadProgressDecks();
+      },
+      typeof delayMs === "number" ? delayMs : 60
+    );
+  }
+
+  async function preloadProgressDecks() {
+    if (state.preloadRunning) {
+      state.preloadQueued = true;
+      return;
+    }
+    state.preloadRunning = true;
+    state.preloadQueued = false;
+
+    try {
+      const allDecks = getAllDecks();
+      const appState = getAppState();
+      const progressMap = (appState && appState.progress) || {};
+      const nowMs = Date.now();
+
+      const targets = allDecks.filter((deck) => {
+        const ck = cleanDeckKey(getDeckId(deck));
+        if (!ck) return false;
+        if (getCachedCards(deck)) return false;
+        const lastFail = state.failedDeckLoads[ck] || 0;
+        if (lastFail && nowMs - lastFail < PRELOAD_RETRY_COOLDOWN_MS) {
+          return false;
+        }
+        return deckHasAnyProgress(deck, progressMap, allDecks);
+      });
+
+      if (targets.length === 0) return;
+
+      let cursor = 0;
+      let loadedAny = false;
+      const worker = async () => {
+        while (cursor < targets.length) {
+          const idx = cursor;
+          cursor += 1;
+          const cards = await loadDeckCards(targets[idx], { allDecks });
+          if (cards && cards.length > 0) {
+            loadedAny = true;
+            scheduleRenderSoon();
+          }
+        }
+      };
+
+      const workers = [];
+      const count = Math.min(PRELOAD_CONCURRENCY, targets.length);
+      for (let i = 0; i < count; i += 1) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+
+      if (loadedAny) scheduleRenderSoon();
+    } finally {
+      state.preloadRunning = false;
+      if (state.preloadQueued) {
+        state.preloadQueued = false;
+        scheduleBackgroundPreload(120);
+      }
+    }
+  }
+
+  // ===== THỐNG KÊ THỐNG NHẤT QUA App.srs =====
+  function getDeckStats(deckMeta, progressMap, allDecks, ts) {
+    const srs = getSrs();
+    const list = Array.isArray(allDecks) ? allDecks : getAllDecks();
+    const pMap = progressMap || getAppState().progress || {};
+    if (!srs || typeof srs.computeDeckStatsFromMeta !== "function") {
+      return {
+        total: 0,
+        tracked: 0,
+        newCount: 0,
+        due: 0,
+        mastered: 0,
+        hard: 0,
+        byLevel: {},
+        progressPct: 0,
+        masteredPct: 0,
+        segments: [],
+        isLoaded: false,
+      };
+    }
+    return srs.computeDeckStatsFromMeta(deckMeta, pMap, {
+      nowSec: ts || nowSec(),
+      allDecks: list,
+      loadedCardsMap: buildCombinedLoadedCardsMap(list),
+    });
+  }
+
+  function getFolderStats(deckList, progressMap, allDecks, ts) {
+    const srs = getSrs();
+    const list = Array.isArray(allDecks) ? allDecks : getAllDecks();
+    const pMap = progressMap || getAppState().progress || {};
+    if (!srs || typeof srs.computeFolderStats !== "function") {
+      return {
+        total: 0,
+        tracked: 0,
+        newCount: 0,
+        due: 0,
+        mastered: 0,
+        hard: 0,
+        deckCount: Array.isArray(deckList) ? deckList.length : 0,
+        byLevel: {},
+        progressPct: 0,
+        masteredPct: 0,
+        segments: [],
+        isLoaded: false,
+      };
+    }
+    return srs.computeFolderStats(deckList, pMap, {
+      nowSec: ts || nowSec(),
+      allDecks: list,
+      loadedCardsMap: buildCombinedLoadedCardsMap(list),
+    });
+  }
+
+  function getGlobalStats(progressMap, allDecks, ts) {
+    const list = Array.isArray(allDecks) ? allDecks : getAllDecks();
+    return getFolderStats(list, progressMap, list, ts);
+  }
+
+  // ===== RENDER THANH TIẾN ĐỘ & SẢNH (#screen-lobby) =====
+  function buildProgressBarHtml(stats, extraClass) {
+    const segs = stats && Array.isArray(stats.segments) ? stats.segments : [];
+    const inner = segs
+      .filter((s) => s.count > 0 && s.pct > 0)
+      .map(
+        (s) =>
+          '<span class="srs-seg srs-seg-lv' +
+          s.lv +
+          '" style="width:' +
+          s.pct +
+          "%;background:" +
+          esc(s.color) +
+          ';" title="' +
+          esc(
+            s.shortLabel +
+              " (" +
+              s.label +
+              "): " +
+              s.count +
+              " từ (" +
+              s.pct +
+              "%)"
+          ) +
+          '"></span>'
+      )
+      .join("");
+
+    return (
+      '<div class="srs-bar ' +
+      esc(extraClass || "") +
+      '" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+      esc(stats ? stats.progressPct : 0) +
+      '">' +
+      inner +
       "</div>"
     );
   }
 
-  /* ==================== PHAN 1: SANH THU VIEN (App.lobby) ==================== */
-
-  const lobbyState = {
-    initialized: false,
-    currentPath: "",
-    searchQuery: "",
-    dueOnly: false,
-  };
-
-  function getLobbyEls() {
-    return {
-      screen: document.getElementById("screen-lobby"),
-      logo: document.getElementById("lobby-logo"),
-      title: document.getElementById("lobby-title"),
-      githubLink: document.getElementById("link-github"),
-      syncBtn: document.getElementById("btn-lobby-sync"),
-      syncText: document.getElementById("lobby-sync-text"),
-      syncDot: document.getElementById("lobby-sync-dot"),
-      btnOpenProgress: document.getElementById("btn-open-progress"),
-      btnOpenSettings: document.getElementById("btn-open-settings"),
-      btnOpenImport: document.getElementById("btn-open-import"),
-      btnReviewGlobalDue: document.getElementById("btn-review-global-due"),
-      btnReviewFolder: document.getElementById("btn-review-folder"),
-      btnReviewFolderDue: document.getElementById("btn-review-folder-due"),
-      globalTotal: document.getElementById("kpi-total"),
-      globalDue: document.getElementById("kpi-due"),
-      globalStudied: document.getElementById("kpi-studied"),
-      globalMastered: document.getElementById("kpi-mastered"),
-      globalBarWrap: document.getElementById("kpi-bar-wrap"),
-      breadcrumb: document.getElementById("lobby-breadcrumb"),
-      searchInput: document.getElementById("lobby-search"),
-      searchClear: document.getElementById("btn-lobby-search-clear"),
-      sortSelect: document.getElementById("lobby-sort"),
-      dueOnlyToggle: document.getElementById("lobby-due-only"),
-      folderSection: document.getElementById("lobby-folders-section"),
-      foldersGrid: document.getElementById("lobby-folders-grid"),
-      deckSection: document.getElementById("lobby-decks-section"),
-      decksHeading: document.getElementById("lobby-decks-heading"),
-      decksGrid: document.getElementById("lobby-decks-grid"),
-      emptyState: document.getElementById("lobby-empty"),
-    };
-  }
-
-  function applyBranding(els) {
-    if (els.title && App.CFG.APP_TITLE) {
-      els.title.textContent = App.CFG.APP_TITLE;
-    }
-    if (els.logo && App.CFG.LOGO_PATH) {
-      els.logo.src = App.CFG.LOGO_PATH;
-    }
-    if (els.githubLink && App.CFG.GITHUB_URL) {
-      els.githubLink.href = App.CFG.GITHUB_URL;
-    }
-  }
-
-  function updateSyncBadge() {
-    const els = getLobbyEls();
-    const st = App.storage.getState();
-    const hasUrl = Boolean(App.storage.getEffectiveSyncUrl());
-    const status = st.lastSyncStatus || "idle";
-
-    if (els.syncDot) {
-      els.syncDot.className = "sync-dot dot-" + (hasUrl ? status : "offline");
-    }
-    if (els.syncText) {
-      if (!hasUrl) {
-        els.syncText.textContent = "Chưa gắn Sheets";
-      } else if (status === "syncing") {
-        els.syncText.textContent = "Đang đồng bộ...";
-      } else if (status === "error") {
-        els.syncText.textContent = "Lỗi đồng bộ";
-      } else if (st.lastSyncAt > 0) {
-        els.syncText.textContent = ui.formatRelativeTime(st.lastSyncAt);
-      } else {
-        els.syncText.textContent = "Đồng bộ";
-      }
-    }
-    if (els.syncBtn) {
-      els.syncBtn.disabled = status === "syncing";
-      els.syncBtn.title =
-        status === "error" && st.lastSyncError
-          ? "Lỗi: " + st.lastSyncError
-          : "Bấm để đồng bộ Google Sheets";
-    }
-  }
-
-  function sortDeckItems(items, sortMode) {
-    const arr = items.slice();
-    arr.sort((a, b) => {
-      if (sortMode === "name_asc") {
-        return utils.naturalCompare(a.deck.name, b.deck.name);
-      }
-      if (sortMode === "progress_asc") {
-        const pa = a.stats.total > 0 ? a.stats.studied / a.stats.total : 0;
-        const pb = b.stats.total > 0 ? b.stats.studied / b.stats.total : 0;
-        if (pa !== pb) return pa - pb;
-        return utils.naturalCompare(a.deck.name, b.deck.name);
-      }
-      if (sortMode === "new_first") {
-        if (b.stats.newCount !== a.stats.newCount) {
-          return b.stats.newCount - a.stats.newCount;
-        }
-        return utils.naturalCompare(a.deck.name, b.deck.name);
-      }
-      // Mac dinh: due_first
-      if (b.stats.due !== a.stats.due) return b.stats.due - a.stats.due;
-      if (a.stats.masteredPct !== b.stats.masteredPct) {
-        return a.stats.masteredPct - b.stats.masteredPct;
-      }
-      return utils.naturalCompare(a.deck.name, b.deck.name);
+  function buildLegendChipsHtml(stats) {
+    const learned = getLearnedLevels();
+    const byLv = (stats && stats.byLevel) || {};
+    const parts = [];
+    learned.forEach((lv) => {
+      const cnt = byLv[lv] || 0;
+      if (cnt <= 0) return;
+      const meta = getLevelMeta(lv);
+      parts.push(
+        '<span class="mini-lv-chip" style="color:' +
+          esc(meta.color) +
+          ";background:" +
+          esc(meta.bg) +
+          ';">' +
+          esc(meta.shortLabel) +
+          ": " +
+          cnt +
+          "</span>"
+      );
     });
-    return arr;
+    const newCnt = (stats && stats.newCount) || 0;
+    if (newCnt > 0) {
+      parts.push(
+        '<span class="mini-lv-chip mini-lv-new">Mới: ' + newCnt + "</span>"
+      );
+    }
+    return parts.join("");
   }
 
-  function renderBreadcrumb(els) {
-    if (!els.breadcrumb) return;
-    const parts = lobbyState.currentPath
-      ? utils.normalizePath(lobbyState.currentPath).split("/").filter(Boolean)
-      : [];
+  function setTextIfExists(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(text);
+  }
 
-    const crumbs = ['<button type="button" class="crumb-btn" data-path="">Thư viện</button>'];
+  function renderGlobalKpis(globalStats, currentFolderStats) {
+    const solidCount = getSolidCount(globalStats);
+
+    setTextIfExists("kpi-total", globalStats.total || 0);
+    setTextIfExists("kpi-due", globalStats.due || 0);
+    setTextIfExists("kpi-studied", globalStats.tracked || 0);
+
+    const masteredEl = document.getElementById("kpi-mastered");
+    if (masteredEl) {
+      masteredEl.textContent = formatPct(solidCount, globalStats.total || 0);
+      masteredEl.title =
+        solidCount + "/" + (globalStats.total || 0) + " từ vững (Lv8–10)";
+    }
+
+    const barWrap = document.getElementById("kpi-bar-wrap");
+    if (barWrap) {
+      barWrap.innerHTML = buildProgressBarHtml(globalStats, "srs-bar-lg");
+    }
+
+    const btnGlobalDue = document.getElementById("btn-review-global-due");
+    if (btnGlobalDue) {
+      btnGlobalDue.textContent =
+        globalStats.due > 0
+          ? "Ôn tất cả đến hạn (" + globalStats.due + ")"
+          : "Ôn tất cả đến hạn";
+    }
+
+    const btnFolderAll = document.getElementById("btn-review-folder");
+    const btnFolderDue = document.getElementById("btn-review-folder-due");
+    const inFolder = Boolean(state.currentPath);
+    if (btnFolderAll) {
+      btnFolderAll.classList.toggle("hidden", !inFolder);
+      if (inFolder && currentFolderStats) {
+        btnFolderAll.textContent =
+          "Ôn cả thư mục (" + (currentFolderStats.total || 0) + ")";
+      }
+    }
+    if (btnFolderDue) {
+      btnFolderDue.classList.toggle("hidden", !inFolder);
+      if (inFolder && currentFolderStats) {
+        btnFolderDue.textContent =
+          currentFolderStats.due > 0
+            ? "Đến hạn thư mục (" + currentFolderStats.due + ")"
+            : "Đến hạn thư mục (0)";
+      }
+    }
+  }
+
+  function renderBreadcrumb() {
+    const el = document.getElementById("lobby-breadcrumb");
+    if (!el) return;
+
+    const path = normalizeFolderPath(state.currentPath);
+    const parts = path ? path.split("/").filter(Boolean) : [];
+
+    const crumbs = [
+      '<button type="button" class="crumb-btn' +
+        (parts.length === 0 ? " active" : "") +
+        '" data-crumb-path="">Thư viện</button>',
+    ];
+
     let acc = "";
     parts.forEach((seg, idx) => {
       acc = acc ? acc + "/" + seg : seg;
@@ -167,1074 +741,1546 @@
       crumbs.push('<span class="crumb-sep">/</span>');
       crumbs.push(
         '<button type="button" class="crumb-btn' +
-          (isLast ? " is-active" : "") +
-          '" data-path="' +
-          ui.escapeHtml(acc) +
+          (isLast ? " active" : "") +
+          '" data-crumb-path="' +
+          esc(acc) +
           '">' +
-          ui.escapeHtml(seg) +
+          esc(seg) +
           "</button>"
       );
     });
-    els.breadcrumb.innerHTML = crumbs.join("");
+
+    el.innerHTML = crumbs.join("");
   }
 
-  function renderFolderCardHtml(folder, stats) {
-    const dueBadge =
-      stats.due > 0
-        ? '<span class="badge badge-due">' + stats.due + " đến hạn</span>"
-        : '<span class="badge badge-neutral">0 đến hạn</span>';
+  function collectFolderChildrenAndDecks(allDecks, currentPath) {
+    const base = normalizeFolderPath(currentPath);
+    const prefix = base ? base + "/" : "";
 
+    const folderMap = new Map();
+    const directDecks = [];
+
+    allDecks.forEach((deck) => {
+      const fp = getDeckFolderPath(deck);
+      if (base) {
+        if (fp === base) {
+          directDecks.push(deck);
+          return;
+        }
+        if (fp.startsWith(prefix)) {
+          const rest = fp.slice(prefix.length);
+          const nextSeg = rest.split("/")[0];
+          const childPath = base + "/" + nextSeg;
+          if (!folderMap.has(childPath)) {
+            folderMap.set(childPath, { name: nextSeg, path: childPath, decks: [] });
+          }
+          folderMap.get(childPath).decks.push(deck);
+        }
+      } else {
+        if (!fp) {
+          directDecks.push(deck);
+          return;
+        }
+        const nextSeg = fp.split("/")[0];
+        if (!folderMap.has(nextSeg)) {
+          folderMap.set(nextSeg, { name: nextSeg, path: nextSeg, decks: [] });
+        }
+        folderMap.get(nextSeg).decks.push(deck);
+      }
+    });
+
+    return {
+      folders: Array.from(folderMap.values()),
+      directDecks,
+    };
+  }
+
+  function buildFolderCardHtml(folder, stats) {
     return (
-      '<article class="folder-card" data-folder-path="' +
-      ui.escapeHtml(folder.path) +
+      '<div class="folder-card" role="button" tabindex="0" data-folder-path="' +
+      esc(folder.path) +
       '">' +
-      '<div class="card-top">' +
-      '<div class="card-title-wrap">' +
-      '<span class="folder-icon" aria-hidden="true">📁</span>' +
-      '<h3 class="card-title">' +
-      ui.escapeHtml(folder.name) +
-      "</h3>" +
+      '  <div class="folder-card-head">' +
+      '    <div class="folder-title-wrap">' +
+      '      <span class="folder-icon" aria-hidden="true">📁</span>' +
+      '      <div class="folder-meta">' +
+      '        <div class="folder-name">' +
+      esc(folder.name) +
       "</div>" +
-      dueBadge +
-      "</div>" +
-      '<div class="card-meta">' +
-      "<span>" +
-      stats.deckCount +
-      " bài</span>" +
-      "<span>" +
+      '        <div class="folder-sub">' +
+      folder.decks.length +
+      " bài · " +
+      stats.tracked +
+      "/" +
       stats.total +
-      " từ</span>" +
-      "<span>" +
-      stats.newCount +
-      " mới</span>" +
-      "<span>" +
-      stats.masteredPct +
-      "% vững</span>" +
+      " từ (" +
+      stats.progressPct +
+      "%)" +
       "</div>" +
-      renderProgressBarHtml(stats, true) +
-      '<div class="card-actions">' +
-      '<button type="button" class="btn btn-sm btn-primary" data-action="study-folder" data-folder-path="' +
-      ui.escapeHtml(folder.path) +
-      '">Ôn thư mục</button>' +
+      "      </div>" +
+      "    </div>" +
+      '    <div class="card-badges">' +
       (stats.due > 0
-        ? '<button type="button" class="btn btn-sm btn-warn" data-action="due-folder" data-folder-path="' +
-          ui.escapeHtml(folder.path) +
-          '">Đến hạn (' +
-          stats.due +
-          ")</button>"
-        : "") +
-      '<button type="button" class="btn btn-sm btn-ghost" data-action="progress-folder" data-folder-path="' +
-      ui.escapeHtml(folder.path) +
-      '">Tiến độ</button>' +
+        ? '<span class="badge badge-due">' + stats.due + " cần ôn</span>"
+        : '<span class="badge badge-ok">Ổn</span>') +
+      "    </div>" +
+      "  </div>" +
+      buildProgressBarHtml(stats) +
+      '  <div class="folder-card-foot">' +
+      '    <div class="mini-lv-row">' +
+      buildLegendChipsHtml(stats) +
       "</div>" +
-      "</article>"
+      '    <div class="card-actions">' +
+      '      <button type="button" class="btn-chip btn-study" data-action="folder-study" data-folder-path="' +
+      esc(folder.path) +
+      '">Ôn tập</button>' +
+      '      <button type="button" class="btn-chip btn-progress" data-action="folder-progress" data-folder-path="' +
+      esc(folder.path) +
+      '">Tiến độ</button>' +
+      "    </div>" +
+      "  </div>" +
+      "</div>"
     );
   }
 
-  function renderDeckCardHtml(deck, stats, showGroupBadge) {
-    const dueBadge =
-      stats.due > 0
-        ? '<span class="badge badge-due">' + stats.due + " đến hạn</span>"
-        : stats.studied === 0
-        ? '<span class="badge badge-new">Mới</span>'
-        : '<span class="badge badge-ok">Đã ổn</span>';
-
-    const subTags = [];
-    if (showGroupBadge && deck.groupPath) {
-      subTags.push(
-        '<span class="deck-group-tag">' + ui.escapeHtml(deck.groupPath) + "</span>"
-      );
-    }
-    if (deck.isCustom) {
-      subTags.push('<span class="deck-custom-tag">Tự nhập</span>');
-    }
+  function buildDeckCardHtml(deck, stats, showFolderHint) {
+    const deckId = getDeckId(deck);
+    const title = getDeckTitle(deck);
+    const folderPath = getDeckFolderPath(deck);
+    const custom = isCustomDeck(deck);
+    const solidCount = getSolidCount(stats);
 
     return (
-      '<article class="deck-card" data-deck-id="' +
-      ui.escapeHtml(deck.id) +
+      '<div class="deck-card" role="button" tabindex="0" data-deck-id="' +
+      esc(deckId) +
       '">' +
-      '<div class="card-top">' +
-      '<div class="card-title-wrap">' +
-      '<h3 class="card-title">' +
-      ui.escapeHtml(deck.name) +
-      "</h3>" +
-      (subTags.length ? '<div class="card-tags">' + subTags.join("") + "</div>" : "") +
+      '  <div class="deck-card-head">' +
+      '    <div class="deck-meta">' +
+      '      <div class="deck-name">' +
+      esc(title) +
       "</div>" +
-      dueBadge +
-      "</div>" +
-      '<div class="card-meta">' +
-      "<span>" +
+      (showFolderHint && folderPath
+        ? '<div class="deck-folder-hint">📂 ' + esc(folderPath) + "</div>"
+        : "") +
+      '      <div class="deck-sub">' +
+      stats.tracked +
+      "/" +
       stats.total +
-      " từ</span>" +
-      "<span>" +
-      stats.studied +
-      " đã học</span>" +
-      "<span>" +
-      stats.newCount +
-      " mới</span>" +
-      "<span>" +
-      stats.masteredPct +
-      "% vững</span>" +
+      " từ (" +
+      stats.progressPct +
+      "%)" +
+      (solidCount > 0
+        ? " · Vững: " + formatPct(solidCount, stats.total)
+        : "") +
+      (stats.isLoaded
+        ? ""
+        : ' <span class="sync-hint" title="Đang dùng số liệu tóm tắt">·</span>') +
       "</div>" +
-      renderProgressBarHtml(stats, true) +
-      '<div class="card-actions">' +
-      '<button type="button" class="btn btn-sm btn-primary" data-action="study-deck" data-deck-id="' +
-      ui.escapeHtml(deck.id) +
+      "    </div>" +
+      '    <div class="card-badges">' +
+      (stats.due > 0
+        ? '<span class="badge badge-due">' + stats.due + " cần ôn</span>"
+        : stats.newCount > 0
+        ? '<span class="badge badge-new">' + stats.newCount + " mới</span>"
+        : '<span class="badge badge-ok">Xong</span>') +
+      "    </div>" +
+      "  </div>" +
+      buildProgressBarHtml(stats) +
+      '  <div class="deck-card-foot">' +
+      '    <div class="mini-lv-row">' +
+      buildLegendChipsHtml(stats) +
+      "</div>" +
+      '    <div class="card-actions">' +
+      '      <button type="button" class="btn-chip btn-study" data-action="deck-study" data-deck-id="' +
+      esc(deckId) +
       '">Học</button>' +
-      (stats.due > 0
-        ? '<button type="button" class="btn btn-sm btn-warn" data-action="due-deck" data-deck-id="' +
-          ui.escapeHtml(deck.id) +
-          '">Ôn hạn (' +
-          stats.due +
-          ")</button>"
-        : "") +
-      '<button type="button" class="btn btn-sm btn-ghost" data-action="progress-deck" data-deck-id="' +
-      ui.escapeHtml(deck.id) +
+      '      <button type="button" class="btn-chip btn-progress" data-action="deck-progress" data-deck-id="' +
+      esc(deckId) +
       '">Tiến độ</button>' +
-      (deck.isCustom
-        ? '<button type="button" class="btn btn-sm btn-danger-ghost" data-action="delete-deck" data-deck-id="' +
-          ui.escapeHtml(deck.id) +
-          '" title="Xóa bài tự nhập">Xóa</button>'
+      (custom
+        ? '<button type="button" class="btn-chip btn-danger" data-action="deck-delete" data-deck-id="' +
+          esc(deckId) +
+          '">Xóa</button>'
         : "") +
-      "</div>" +
-      "</article>"
+      "    </div>" +
+      "  </div>" +
+      "</div>"
     );
   }
 
-  function render() {
-    const els = getLobbyEls();
-    if (!els.screen) return;
+  function renderLobby() {
+    const lobbyEl = document.getElementById("screen-lobby");
+    if (!lobbyEl) return;
 
-    applyBranding(els);
-    updateSyncBadge();
+    const appState = getAppState();
+    const settings = (appState && appState.settings) || {};
+    const progressMap = (appState && appState.progress) || {};
+    const allDecks = getAllDecks();
+    const ts = nowSec();
+    const srs = getSrs();
 
-    const st = App.storage.getState();
-    const nowSec = utils.nowSec();
-    const globalStats = App.data.getGlobalStats(nowSec);
-    const folderTreeStats = App.data.getFolderStats(lobbyState.currentPath, nowSec);
-
-    if (els.globalTotal) els.globalTotal.textContent = String(globalStats.total);
-    if (els.globalDue) els.globalDue.textContent = String(globalStats.due);
-    if (els.globalStudied) els.globalStudied.textContent = String(globalStats.studied);
-    if (els.globalMastered) els.globalMastered.textContent = globalStats.masteredPct + "%";
-    if (els.globalBarWrap) {
-      els.globalBarWrap.innerHTML = renderProgressBarHtml(globalStats, false);
+    const sortMode = state.sortMode || settings.sortMode || "due_first";
+    const sortSelect = document.getElementById("lobby-sort");
+    if (sortSelect && sortSelect.value !== sortMode) {
+      sortSelect.value = sortMode;
     }
 
-    if (els.btnReviewGlobalDue) {
-      els.btnReviewGlobalDue.disabled = globalStats.due <= 0;
-      els.btnReviewGlobalDue.textContent =
-        globalStats.due > 0
-          ? "Ôn tất cả đến hạn (" + globalStats.due + ")"
-          : "Không có từ đến hạn";
+    const searchClearBtn = document.getElementById("btn-lobby-search-clear");
+    if (searchClearBtn) {
+      searchClearBtn.classList.toggle("hidden", !state.searchQuery);
     }
 
-    if (els.btnReviewFolder) {
-      const inRoot = !lobbyState.currentPath;
-      els.btnReviewFolder.classList.toggle("hidden", inRoot);
-      els.btnReviewFolder.textContent = "Ôn cả thư mục (" + folderTreeStats.total + " từ)";
-    }
-    if (els.btnReviewFolderDue) {
-      const showFolderDue = Boolean(lobbyState.currentPath) && folderTreeStats.due > 0;
-      els.btnReviewFolderDue.classList.toggle("hidden", !showFolderDue);
-      els.btnReviewFolderDue.textContent = "Đến hạn thư mục (" + folderTreeStats.due + ")";
+    const dueOnlyEl = document.getElementById("lobby-due-only");
+    if (dueOnlyEl && dueOnlyEl.checked !== state.dueOnly) {
+      dueOnlyEl.checked = state.dueOnly;
     }
 
-    if (els.sortSelect) els.sortSelect.value = st.settings.sortMode || "due_first";
-    if (els.searchInput && els.searchInput.value !== lobbyState.searchQuery) {
-      els.searchInput.value = lobbyState.searchQuery;
-    }
-    if (els.searchClear) {
-      els.searchClear.classList.toggle("hidden", !lobbyState.searchQuery);
-    }
-    if (els.dueOnlyToggle) {
-      els.dueOnlyToggle.checked = lobbyState.dueOnly;
-    }
+    const globalStats = getGlobalStats(progressMap, allDecks, ts);
+    const curFolderDecks = state.currentPath
+      ? getDecksInFolder(state.currentPath, allDecks)
+      : [];
+    const curFolderStats = state.currentPath
+      ? getFolderStats(curFolderDecks, progressMap, allDecks, ts)
+      : null;
 
-    renderBreadcrumb(els);
+    renderGlobalKpis(globalStats, curFolderStats);
+    renderBreadcrumb();
 
-    const queryNorm = utils.normalizeKeyText(lobbyState.searchQuery);
-    const isSearching = queryNorm.length > 0;
-    const progressByDeck = st.progress || {};
+    const foldersSection = document.getElementById("lobby-folders-section");
+    const foldersGrid = document.getElementById("lobby-folders-grid");
+    const decksSection = document.getElementById("lobby-decks-section");
+    const decksHeading = document.getElementById("lobby-decks-heading");
+    const decksGrid = document.getElementById("lobby-decks-grid");
+    const emptyBox = document.getElementById("lobby-empty");
 
+    if (!foldersGrid || !decksGrid) return;
+
+    const query = normalizeTextKey(state.searchQuery);
     let folderItems = [];
     let deckItems = [];
 
-    if (isSearching) {
-      const allDecks = App.data.getAllDecks();
+    if (query) {
       deckItems = allDecks
         .filter((d) => {
-          const hay = utils.normalizeKeyText(
-            d.name + " " + d.id + " " + (d.groupPath || "") + " " + (d.group || "")
+          const hay = normalizeTextKey(
+            getDeckTitle(d) + " " + getDeckFolderPath(d) + " " + getDeckId(d)
           );
-          return hay.includes(queryNorm);
+          return hay.includes(query);
         })
-        .map((d) => ({
-          deck: d,
-          stats: srs.computeDeckStatsFromMeta(d, progressByDeck, nowSec),
+        .map((deck) => ({
+          deck,
+          id: getDeckId(deck),
+          name: getDeckTitle(deck),
+          stats: getDeckStats(deck, progressMap, allDecks, ts),
         }));
-    } else {
-      const children = App.data.getChildEntries(lobbyState.currentPath);
-      folderItems = children.folders.map((folder) => ({
-        folder,
-        stats: srs.computeFolderStats(folder.decks, progressByDeck, nowSec),
-      }));
-      deckItems = children.decks.map((d) => ({
-        deck: d,
-        stats: srs.computeDeckStatsFromMeta(d, progressByDeck, nowSec),
-      }));
-    }
 
-    if (lobbyState.dueOnly) {
-      folderItems = folderItems.filter((it) => it.stats.due > 0);
-      deckItems = deckItems.filter((it) => it.stats.due > 0);
-    }
-
-    deckItems = sortDeckItems(deckItems, st.settings.sortMode || "due_first");
-
-    if (els.folderSection && els.foldersGrid) {
-      const showFolders = !isSearching && folderItems.length > 0;
-      els.folderSection.classList.toggle("hidden", !showFolders);
-      els.foldersGrid.innerHTML = showFolders
-        ? folderItems.map((it) => renderFolderCardHtml(it.folder, it.stats)).join("")
-        : "";
-    }
-
-    if (els.deckSection && els.decksGrid) {
-      const showDecks = deckItems.length > 0;
-      els.deckSection.classList.toggle("hidden", !showDecks);
-      if (els.decksHeading) {
-        els.decksHeading.textContent = isSearching
-          ? "Kết quả tìm kiếm (" + deckItems.length + ")"
-          : lobbyState.currentPath
-          ? "Bài học trong thư mục (" + deckItems.length + ")"
-          : "Bài học (" + deckItems.length + ")";
+      if (state.dueOnly) {
+        deckItems = deckItems.filter((it) => it.stats.due > 0);
       }
-      els.decksGrid.innerHTML = showDecks
-        ? deckItems
-            .map((it) => renderDeckCardHtml(it.deck, it.stats, isSearching))
-            .join("")
-        : "";
+
+      if (decksHeading) {
+        decksHeading.textContent = "Kết quả tìm kiếm (" + deckItems.length + ")";
+      }
+    } else {
+      const { folders, directDecks } = collectFolderChildrenAndDecks(
+        allDecks,
+        state.currentPath
+      );
+
+      folderItems = folders.map((f) => ({
+        folder: f,
+        name: f.name,
+        stats: getFolderStats(f.decks, progressMap, allDecks, ts),
+      }));
+      if (state.dueOnly) {
+        folderItems = folderItems.filter((it) => it.stats.due > 0);
+      }
+      folderItems.sort((a, b) => naturalCompare(a.name, b.name));
+
+      deckItems = directDecks.map((deck) => ({
+        deck,
+        id: getDeckId(deck),
+        name: getDeckTitle(deck),
+        stats: getDeckStats(deck, progressMap, allDecks, ts),
+      }));
+      if (state.dueOnly) {
+        deckItems = deckItems.filter((it) => it.stats.due > 0);
+      }
+
+      if (decksHeading) {
+        decksHeading.textContent =
+          (state.currentPath ? state.currentPath + " — " : "") +
+          "Bài học (" +
+          deckItems.length +
+          ")";
+      }
     }
 
-    if (els.emptyState) {
-      const isEmpty = folderItems.length === 0 && deckItems.length === 0;
-      els.emptyState.classList.toggle("hidden", !isEmpty);
+    const sortedDecks =
+      srs && typeof srs.sortDecks === "function"
+        ? srs.sortDecks(deckItems, sortMode)
+        : deckItems;
+
+    if (folderItems.length > 0) {
+      foldersSection && foldersSection.classList.remove("hidden");
+      foldersGrid.innerHTML = folderItems
+        .map((it) => buildFolderCardHtml(it.folder, it.stats))
+        .join("");
+    } else {
+      foldersSection && foldersSection.classList.add("hidden");
+      foldersGrid.innerHTML = "";
+    }
+
+    if (sortedDecks.length > 0) {
+      decksSection && decksSection.classList.remove("hidden");
+      decksGrid.innerHTML = sortedDecks
+        .map((it) => buildDeckCardHtml(it.deck, it.stats, Boolean(query)))
+        .join("");
+    } else {
+      decksSection && decksSection.classList.add("hidden");
+      decksGrid.innerHTML = "";
+    }
+
+    if (emptyBox) {
+      const isEmpty = folderItems.length === 0 && sortedDecks.length === 0;
+      emptyBox.classList.toggle("hidden", !isEmpty);
       if (isEmpty) {
-        els.emptyState.textContent = lobbyState.dueOnly
-          ? "Không có bài nào đang đến hạn ôn."
-          : isSearching
-          ? 'Không tìm thấy bài học khớp với "' + lobbyState.searchQuery + '".'
-          : "Thư mục này chưa có bài học.";
+        if (query) {
+          emptyBox.textContent =
+            'Không tìm thấy bài học phù hợp với "' + state.searchQuery + '".';
+        } else if (state.dueOnly) {
+          emptyBox.textContent = "Hiện không có bài học nào đến hạn ôn.";
+        } else {
+          emptyBox.textContent = "Chưa có bài học nào trong thư mục này.";
+        }
       }
     }
   }
 
-  function navigateTo(folderPath) {
-    lobbyState.currentPath = utils.normalizePath(folderPath || "");
-    lobbyState.searchQuery = "";
-    render();
+  // ===== HÀNH ĐỘNG MỞ THƯ MỤC / VÀO BÀI HỌC / XÓA =====
+  function openFolder(folderPath) {
+    state.currentPath = normalizeFolderPath(folderPath);
+    renderLobby();
     window.scrollTo(0, 0);
   }
 
-  function startFolderReview(folderPath, mode) {
-    if (!App.quiz) return;
-    App.audio.unlockAudio();
-    App.quiz.startFolder(utils.normalizePath(folderPath || ""), {
-      mode: mode || "smart",
+  function goUp() {
+    if (!state.currentPath) return;
+    const idx = state.currentPath.lastIndexOf("/");
+    state.currentPath = idx >= 0 ? state.currentPath.slice(0, idx) : "";
+    renderLobby();
+  }
+
+  function getDecksInFolder(folderPath, allDecks) {
+    const base = normalizeFolderPath(folderPath);
+    const list = Array.isArray(allDecks) ? allDecks : getAllDecks();
+    if (!base) return list;
+    const prefix = base + "/";
+    return list.filter((d) => {
+      const fp = getDeckFolderPath(d);
+      return fp === base || fp.startsWith(prefix);
     });
   }
 
-  function startGlobalDueReview() {
-    if (!App.quiz) return;
-    App.audio.unlockAudio();
-    App.quiz.startGlobalDue();
-  }
-
-  function handleLobbyClick(ev) {
-    const crumbBtn = ev.target.closest(".crumb-btn");
-    if (crumbBtn) {
-      navigateTo(crumbBtn.getAttribute("data-path") || "");
+  function startDeckQuiz(deckId) {
+    const deckMeta = findDeckMeta(deckId);
+    if (!deckMeta) {
+      getUi() && getUi().toast("Không tìm thấy bài học.", "error");
       return;
     }
-
-    // 1) Uu tien xu ly cac nut chuc nang (co data-action)
-    const actionEl = ev.target.closest("[data-action]");
-    if (actionEl) {
-      const action = actionEl.getAttribute("data-action");
-      const folderPath = actionEl.getAttribute("data-folder-path") || "";
-      const deckId = actionEl.getAttribute("data-deck-id") || "";
-
-      if (action === "open-folder") {
-        navigateTo(folderPath);
-      } else if (action === "study-folder") {
-        startFolderReview(folderPath, "smart");
-      } else if (action === "due-folder") {
-        startFolderReview(folderPath, "due");
-      } else if (action === "progress-folder") {
-        progress.open({ folderPath });
-      } else if (action === "study-deck") {
-        App.audio.unlockAudio();
-        if (App.quiz) App.quiz.startDeck(deckId, { mode: "smart" });
-      } else if (action === "due-deck") {
-        App.audio.unlockAudio();
-        if (App.quiz) App.quiz.startDeck(deckId, { mode: "due" });
-      } else if (action === "progress-deck") {
-        progress.open({ deckId });
-      } else if (action === "delete-deck") {
-        const deck = App.data.getDeckById(deckId);
-        if (!deck) return;
-        if (window.confirm('Xóa bài tự nhập "' + deck.name + '" và tiến độ của bài này?')) {
-          App.data.deleteCustomDeck(deckId);
-          ui.toast("Đã xóa bài tự nhập.", "info");
-          render();
-        }
-      }
-      return;
-    }
-
-    // 2) Bo qua neu bam khe trong trong thanh nut hoac phan tu tuong tac khac
-    if (ev.target.closest(".card-actions, button, a, input, select, textarea, label")) {
-      return;
-    }
-
-    const sel = window.getSelection ? window.getSelection() : null;
-
-    // 3) Bam vung noi dung / vung trong tren the thu muc -> mo thu muc
-    const folderCard = ev.target.closest(".folder-card");
-    if (folderCard) {
-      if (sel && sel.toString().trim() && sel.anchorNode && folderCard.contains(sel.anchorNode)) {
+    if (App.quiz) {
+      if (typeof App.quiz.startDeck === "function") {
+        App.quiz.startDeck(deckId, deckMeta);
         return;
       }
-      const folderPath = folderCard.getAttribute("data-folder-path") || "";
-      if (folderPath) navigateTo(folderPath);
-      return;
-    }
-
-    // 4) Bam vung noi dung / vung trong tren the bai hoc -> bat dau hoc bai
-    const deckCard = ev.target.closest(".deck-card");
-    if (deckCard) {
-      if (sel && sel.toString().trim() && sel.anchorNode && deckCard.contains(sel.anchorNode)) {
+      if (typeof App.quiz.start === "function") {
+        App.quiz.start({ type: "deck", deckId, deck: deckMeta });
         return;
       }
-      const deckId = deckCard.getAttribute("data-deck-id") || "";
-      if (!deckId) return;
-      App.audio.unlockAudio();
-      if (App.quiz) App.quiz.startDeck(deckId, { mode: "smart" });
     }
+    getUi() && getUi().toast("Module làm bài chưa sẵn sàng.", "error");
   }
 
-  function bindLobbyEvents() {
-    const els = getLobbyEls();
-    if (!els.screen) return;
-
-    els.screen.addEventListener("click", handleLobbyClick);
-
-    if (els.searchInput) {
-      els.searchInput.addEventListener("input", () => {
-        lobbyState.searchQuery = els.searchInput.value;
-        render();
-      });
+  function startFolderQuiz(folderPath, onlyDue) {
+    const allDecks = getAllDecks();
+    const decks = getDecksInFolder(folderPath, allDecks);
+    if (decks.length === 0) {
+      getUi() && getUi().toast("Thư mục này chưa có bài học.", "info");
+      return;
     }
-    if (els.searchClear) {
-      els.searchClear.addEventListener("click", () => {
-        lobbyState.searchQuery = "";
-        if (els.searchInput) {
-          els.searchInput.value = "";
-          els.searchInput.focus();
-        }
-        render();
-      });
-    }
-    if (els.sortSelect) {
-      els.sortSelect.addEventListener("change", () => {
-        App.storage.updateSettings({ sortMode: els.sortSelect.value });
-        render();
-      });
-    }
-    if (els.dueOnlyToggle) {
-      els.dueOnlyToggle.addEventListener("change", () => {
-        lobbyState.dueOnly = Boolean(els.dueOnlyToggle.checked);
-        render();
-      });
-    }
-    if (els.btnReviewGlobalDue) {
-      els.btnReviewGlobalDue.addEventListener("click", startGlobalDueReview);
-    }
-    if (els.btnReviewFolder) {
-      els.btnReviewFolder.addEventListener("click", () =>
-        startFolderReview(lobbyState.currentPath, "smart")
-      );
-    }
-    if (els.btnReviewFolderDue) {
-      els.btnReviewFolderDue.addEventListener("click", () =>
-        startFolderReview(lobbyState.currentPath, "due")
-      );
-    }
-    if (els.btnOpenProgress) {
-      els.btnOpenProgress.addEventListener("click", () =>
-        progress.open({ folderPath: lobbyState.currentPath || "" })
-      );
-    }
-    if (els.btnOpenSettings) {
-      els.btnOpenSettings.addEventListener("click", () => {
-        ui.openModal("settings-modal");
-      });
-    }
-    if (els.btnOpenImport) {
-      els.btnOpenImport.addEventListener("click", () => {
-        ui.openModal("import-modal");
-      });
-    }
-    if (els.syncBtn) {
-      els.syncBtn.addEventListener("click", () => {
-        if (!App.storage.getEffectiveSyncUrl()) {
-          ui.openModal("settings-modal");
-          ui.toast("Hãy dán URL Web App Google Apps Script để đồng bộ.", "info");
-          return;
-        }
-        App.data
-          .syncNow({ full: false })
-          .then((res) => {
-            if (!res) return;
-            ui.toast("Đã đồng bộ dữ liệu Google Sheets.", "ok");
-            render();
-          })
-          .catch((err) => {
-            ui.toast("Lỗi đồng bộ: " + (err.message || err), "error");
-          });
-      });
-    }
-
-    window.addEventListener("app:sync-status", updateSyncBadge);
-    window.addEventListener("app:data-synced", () => {
-      if (els.screen && !els.screen.classList.contains("hidden")) render();
-    });
-    window.addEventListener("app:decks-changed", () => {
-      if (els.screen && !els.screen.classList.contains("hidden")) render();
-    });
-    window.addEventListener("app:card-edited", () => {
-      if (els.screen && !els.screen.classList.contains("hidden")) render();
-    });
-  }
-
-  function initLobby() {
-    if (lobbyState.initialized) return;
-    lobbyState.initialized = true;
-    bindLobbyEvents();
-    render();
-  }
-
-  const lobby = {
-    init: initLobby,
-    render,
-    navigateTo,
-    openFolder: navigateTo,
-    getCurrentPath: () => lobbyState.currentPath,
-    updateSyncBadge,
-    startFolderReview,
-    startGlobalDueReview,
-  };
-
-  /* ==================== PHAN 2: MAN TIEN DO TU VUNG (App.progress) ==================== */
-
-  function buildLevelPillSpecs() {
-    const specs = [];
-    srs.LEVELS.forEach((lv) => {
-      if (srs.hasSubSteps(lv)) {
-        specs.push({ key: lv + "_1", lv, label: "Lv" + lv + " 1/2" });
-        specs.push({ key: lv + "_2", lv, label: "Lv" + lv + " 2/2" });
-      } else {
-        specs.push({ key: String(lv), lv, label: "Lv" + lv });
+    if (App.quiz) {
+      if (onlyDue && typeof App.quiz.startFolderDue === "function") {
+        App.quiz.startFolderDue(folderPath, decks);
+        return;
       }
-    });
-    return specs;
-  }
-
-  const LEVEL_PILL_SPECS = buildLevelPillSpecs();
-
-  function getFilterKey(entry) {
-    if (srs.hasSubSteps(entry.lv)) {
-      const step = srs.getSubStep(entry);
-      return entry.lv + "_" + (step >= 2 ? 2 : 1);
+      if (typeof App.quiz.startFolder === "function") {
+        App.quiz.startFolder(folderPath, decks, { onlyDue: Boolean(onlyDue) });
+        return;
+      }
+      if (typeof App.quiz.start === "function") {
+        App.quiz.start({
+          type: "folder",
+          path: folderPath,
+          decks,
+          onlyDue: Boolean(onlyDue),
+        });
+        return;
+      }
     }
-    return String(entry.lv);
+    getUi() && getUi().toast("Module ôn thư mục chưa sẵn sàng.", "error");
   }
 
-  function matchesLevelFilter(entry, lvFilter) {
-    if (!lvFilter || lvFilter === "all") return true;
-    if (lvFilter.indexOf("_") >= 0) {
-      const parts = lvFilter.split("_");
-      const targetLv = Number(parts[0]);
-      const targetStep = Number(parts[1]);
-      return entry.lv === targetLv && srs.getSubStep(entry) === targetStep;
+  function startGlobalDueQuiz() {
+    const allDecks = getAllDecks();
+    if (App.quiz) {
+      if (typeof App.quiz.startGlobalDue === "function") {
+        App.quiz.startGlobalDue(allDecks);
+        return;
+      }
+      if (typeof App.quiz.startDueAll === "function") {
+        App.quiz.startDueAll(allDecks);
+        return;
+      }
+      if (typeof App.quiz.startFolder === "function") {
+        App.quiz.startFolder("", allDecks, { onlyDue: true });
+        return;
+      }
+      if (typeof App.quiz.start === "function") {
+        App.quiz.start({ type: "due_all", decks: allDecks, onlyDue: true });
+        return;
+      }
     }
-    return String(entry.lv) === lvFilter;
+    getUi() && getUi().toast("Module ôn đến hạn chưa sẵn sàng.", "error");
   }
 
-  const progState = {
-    initialized: false,
-    scopeValue: "all", // "all" | "folder:<path>" | "deck:<id>"
-    searchQuery: "",
-    statusFilter: "all", // "all" | "due" | "new" | "learning" | "known" | "mastered"
-    levelFilter: "all", // "all" | "0" | "1" | "2" | "3_1" | "3_2" | "5_1" | "5_2" | "6_1" | "6_2" | "8_1" | "8_2" | "9" | "10" (hoac so nguyen "3", "5", "6", "8")
-    loadedRows: [],
-    filteredRows: [],
-    renderLimit: PAGE_SIZE,
-    loading: false,
-    loadToken: 0,
-  };
+  function deleteCustomDeck(deckId) {
+    if (!window.confirm("Xóa bài học tự nhập này khỏi thiết bị?")) return;
+    let deleted = false;
+    if (App.data && typeof App.data.deleteCustomDeck === "function") {
+      deleted = App.data.deleteCustomDeck(deckId);
+    } else {
+      const st = getStorage();
+      const appState = getAppState();
+      const ck = cleanDeckKey(deckId);
+      appState.customDecks = (appState.customDecks || []).filter(
+        (d) => cleanDeckKey(getDeckId(d)) !== ck
+      );
+      if (st && typeof st.saveState === "function") st.saveState(appState);
+      deleted = true;
+    }
+    invalidateLoadedCards(deckId);
+    renderLobby();
+    if (deleted) getUi() && getUi().toast("Đã xóa bài học.", "info");
+  }
 
-  function getProgEls() {
+  // ===== MÀN HÌNH TIẾN ĐỘ (#screen-progress) =====
+  function getEffectiveCardText(deckId, card, wordEdits) {
+    let front = card.front || "";
+    let back = card.back || "";
+    let edited = Boolean(card.isEdited);
+
+    let bestEdit = null;
+    if (App.data && typeof App.data.findWordEdit === "function") {
+      try {
+        bestEdit = App.data.findWordEdit(deckId, card);
+      } catch (_err) {
+        bestEdit = null;
+      }
+    } else if (wordEdits && typeof wordEdits === "object") {
+      const u = getUtils();
+      const makeKey =
+        u && typeof u.makeEditKey === "function"
+          ? u.makeEditKey
+          : (d, k) => String(d || "") + "||" + String(k || "");
+      const candidates = [card.key].concat(card.aliases || []);
+      candidates.forEach((ck) => {
+        const rec = wordEdits[makeKey(deckId, ck)];
+        if (
+          rec &&
+          (!bestEdit || (rec.updated_at || 0) >= (bestEdit.updated_at || 0))
+        ) {
+          bestEdit = rec;
+        }
+      });
+    }
+
+    if (bestEdit) {
+      if (typeof bestEdit.front === "string" && bestEdit.front.trim()) {
+        front = bestEdit.front;
+        edited = true;
+      }
+      if (typeof bestEdit.back === "string" && bestEdit.back.trim()) {
+        back = bestEdit.back;
+        edited = true;
+      }
+    }
+
+    const parts = splitFrontFields(front);
     return {
-      screen: document.getElementById("screen-progress"),
-      btnBack: document.getElementById("btn-progress-back"),
-      btnQuizFiltered: document.getElementById("btn-progress-quiz-filtered"),
-      scopeSelect: document.getElementById("progress-scope"),
-      searchInput: document.getElementById("progress-search"),
-      searchClear: document.getElementById("btn-progress-search-clear"),
-      statusSelect: document.getElementById("progress-status"),
-      levelPills: document.getElementById("progress-level-pills"),
-      summaryWrap: document.getElementById("progress-summary"),
-      countLabel: document.getElementById("progress-result-count"),
-      loadingEl: document.getElementById("progress-loading"),
-      listEl: document.getElementById("progress-list"),
-      moreWrap: document.getElementById("progress-more-wrap"),
-      btnMore: document.getElementById("btn-progress-more"),
+      front,
+      back,
+      kana: parts.main || card.displayMain || card.kana || "",
+      kanji: parts.sub || card.displaySub || card.kanji || "",
+      edited,
     };
   }
 
-  function collectFolderPaths() {
-    const set = new Set();
-    App.data.getAllDecks().forEach((d) => {
-      const gp = utils.normalizePath(d.groupPath || "");
-      if (!gp) return;
-      const parts = gp.split("/");
-      let acc = "";
-      parts.forEach((p) => {
-        acc = acc ? acc + "/" + p : p;
-        set.add(acc);
-      });
-    });
-    return Array.from(set).sort(utils.naturalCompare);
+  function resolveScopeDecks(scope, allDecks) {
+    const list = Array.isArray(allDecks) ? allDecks : getAllDecks();
+    if (!scope || scope.type === "all") return list;
+    if (scope.type === "folder") return getDecksInFolder(scope.path || "", list);
+    if (scope.type === "deck") {
+      const found = findDeckMeta(scope.deckId, list);
+      return found ? [found] : [];
+    }
+    return list;
   }
 
-  function populateScopeOptions(els) {
-    if (!els.scopeSelect) return;
-    const folders = collectFolderPaths();
-    const decks = App.data
-      .getAllDecks()
-      .slice()
-      .sort((a, b) => utils.naturalCompare(a.name, b.name));
+  function populateProgressScopeSelect() {
+    const sel = document.getElementById("progress-scope");
+    if (!sel) return;
 
-    const html = ['<option value="all">Tất cả bài học (' + decks.length + ")</option>"];
-    if (folders.length > 0) {
-      html.push('<optgroup label="Thư mục">');
-      folders.forEach((fp) => {
-        const count = App.data.getDecksInFolderTree(fp).length;
-        html.push(
-          '<option value="folder:' +
-            ui.escapeHtml(fp) +
-            '">📁 ' +
-            ui.escapeHtml(fp) +
-            " (" +
-            count +
-            " bài)</option>"
-        );
-      });
-      html.push("</optgroup>");
-    }
-    html.push('<optgroup label="Từng bài học">');
-    decks.forEach((d) => {
-      html.push(
-        '<option value="deck:' +
-          ui.escapeHtml(d.id) +
-          '">' +
-          ui.escapeHtml(d.name) +
-          " (" +
-          d.count +
-          " từ)</option>"
+    const allDecks = getAllDecks();
+    const folders = collectAllFolderPaths(allDecks);
+    const opts = ['<option value="all">Tất cả từ vựng</option>'];
+
+    folders.forEach((fp) => {
+      opts.push(
+        '<option value="folder:' +
+          esc(fp) +
+          '">📁 ' +
+          esc(fp) +
+          "</option>"
       );
     });
-    html.push("</optgroup>");
 
-    els.scopeSelect.innerHTML = html.join("");
-    const exists = Array.from(els.scopeSelect.options).some(
-      (opt) => opt.value === progState.scopeValue
-    );
-    if (!exists) progState.scopeValue = "all";
-    els.scopeSelect.value = progState.scopeValue;
-  }
-
-  function resolveScopeDecks() {
-    if (progState.scopeValue.startsWith("deck:")) {
-      const id = progState.scopeValue.slice(5);
-      const d = App.data.getDeckById(id);
-      return d ? [d] : [];
-    }
-    if (progState.scopeValue.startsWith("folder:")) {
-      const fp = progState.scopeValue.slice(7);
-      return App.data.getDecksInFolderTree(fp);
-    }
-    return App.data.getAllDecks();
-  }
-
-  function computeRowsSummary(rows, nowSec) {
-    const byLevel = {};
-    const byStep = {};
-    srs.LEVELS.forEach((lv) => {
-      byLevel[lv] = 0;
-    });
-    LEVEL_PILL_SPECS.forEach((spec) => {
-      byStep[spec.key] = 0;
+    const sortedDecks = allDecks
+      .slice()
+      .sort((a, b) => naturalCompare(getDeckId(a), getDeckId(b)));
+    sortedDecks.forEach((d) => {
+      const id = getDeckId(d);
+      const fp = getDeckFolderPath(d);
+      const label = (fp ? fp + " / " : "") + getDeckTitle(d);
+      opts.push(
+        '<option value="deck:' + esc(id) + '">📄 ' + esc(label) + "</option>"
+      );
     });
 
-    let due = 0;
-    let studied = 0;
-    let newCount = 0;
-    let learningCount = 0;
-    let knownCount = 0;
-    let masteredCount = 0;
+    sel.innerHTML = opts.join("");
 
-    rows.forEach((row) => {
-      const p = App.data.getCardProgress(row.deckId, row.card);
-      byLevel[p.lv] = (byLevel[p.lv] || 0) + 1;
-      const stepKey = getFilterKey(p);
-      byStep[stepKey] = (byStep[stepKey] || 0) + 1;
-
-      if (p.lv <= 0) {
-        newCount += 1;
-      } else {
-        studied += 1;
-        if (p.lv <= 3) learningCount += 1;
-        else if (p.lv <= 6) knownCount += 1;
-        else masteredCount += 1;
-        if (srs.isCardDue(p, nowSec)) due += 1;
-      }
-    });
-
-    const stats = {
-      total: rows.length,
-      studied,
-      due,
-      newCount,
-      learningCount,
-      knownCount,
-      masteredCount,
-      masteredPct: rows.length > 0 ? Math.round((masteredCount / rows.length) * 100) : 0,
-      byLevel,
-      byStep,
-    };
-    stats.segPcts = srs.getProgressBarSegments(stats);
-    return stats;
+    const s = state.progressScope || { type: "all" };
+    if (s.type === "folder" && s.path) sel.value = "folder:" + s.path;
+    else if (s.type === "deck" && s.deckId) sel.value = "deck:" + s.deckId;
+    else sel.value = "all";
   }
 
-  function renderSummaryAndPills(els, nowSec) {
-    const stats = computeRowsSummary(progState.loadedRows, nowSec);
+  function rebuildProgressItemsFromCache() {
+    const allDecks = getAllDecks();
+    const appState = getAppState();
+    const progressMap = (appState && appState.progress) || {};
+    const wordEdits = (appState && appState.wordEdits) || {};
+    const srs = getSrs();
+    const targetDecks = resolveScopeDecks(state.progressScope, allDecks);
 
-    if (els.summaryWrap) {
-      els.summaryWrap.innerHTML =
-        '<div class="prog-summary-top">' +
-        "<span>Tổng: <b>" +
-        stats.total +
-        "</b></span>" +
-        '<span>Đến hạn: <b class="txt-due">' +
-        stats.due +
-        "</b></span>" +
-        "<span>Đã học: <b>" +
-        stats.studied +
-        "</b></span>" +
-        "<span>Vững (Lv8–10): <b>" +
-        stats.masteredCount +
-        " (" +
-        stats.masteredPct +
-        "%)</b></span>" +
-        "</div>" +
-        renderProgressBarHtml(stats, false);
-    }
+    const items = [];
+    targetDecks.forEach((deck) => {
+      const deckId = getDeckId(deck);
+      const deckName = getDeckTitle(deck);
+      const cards = getCachedCards(deck);
+      if (!cards || cards.length === 0) return;
 
-    if (els.levelPills) {
-      const pills = [
-        '<button type="button" class="lv-pill' +
-          (progState.levelFilter === "all" ? " is-active" : "") +
-          '" data-lv="all">Tất cả (' +
-          stats.total +
-          ")</button>",
-      ];
-      LEVEL_PILL_SPECS.forEach((spec) => {
-        const active = progState.levelFilter === spec.key;
-        const count = (stats.byStep && stats.byStep[spec.key]) || 0;
-        pills.push(
-          '<button type="button" class="lv-pill lv-' +
-            spec.lv +
-            (active ? " is-active" : "") +
-            '" data-lv="' +
-            spec.key +
-            '">' +
-            spec.label +
-            " (" +
-            count +
-            ")</button>"
-        );
+      const { cardsMap, matchedKeys } = srs.getMergedDeckProgressInfo(
+        deckId,
+        progressMap,
+        allDecks
+      );
+      const seenKeys = new Set();
+
+      cards.forEach((card) => {
+        const cKeys = srs.getCardKeys(card);
+        const primaryKey = cKeys[0] || card.key;
+        if (!primaryKey || seenKeys.has(primaryKey)) return;
+        seenKeys.add(primaryKey);
+
+        const entry =
+          srs.resolveCardEntryFromMap(cardsMap, card) || srs.makeEmptyEntry();
+        const text = getEffectiveCardText(deckId, card, wordEdits);
+
+        items.push({
+          deckId,
+          deckName,
+          cardKey: primaryKey,
+          card,
+          front: text.front,
+          kana: text.kana,
+          kanji: text.kanji,
+          back: text.back,
+          note: card.note || "",
+          edited: text.edited,
+          progress: entry,
+          matchedKeys,
+        });
       });
-      els.levelPills.innerHTML = pills.join("");
+    });
+
+    state.progressItems = items;
+  }
+
+  async function loadScopeData(scope) {
+    const token = state.progressLoadToken + 1;
+    state.progressLoadToken = token;
+    state.progressLoading = true;
+    renderProgress();
+
+    const allDecks = getAllDecks();
+    const targetDecks = resolveScopeDecks(scope, allDecks);
+
+    try {
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < targetDecks.length) {
+          if (token !== state.progressLoadToken) return;
+          const idx = cursor;
+          cursor += 1;
+          await loadDeckCards(targetDecks[idx], { allDecks });
+        }
+      };
+
+      const workers = [];
+      const count = Math.min(
+        PRELOAD_CONCURRENCY,
+        Math.max(1, targetDecks.length)
+      );
+      for (let i = 0; i < count; i += 1) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+
+      if (token !== state.progressLoadToken) return;
+      rebuildProgressItemsFromCache();
+    } finally {
+      if (token === state.progressLoadToken) {
+        state.progressLoading = false;
+        renderProgress();
+        const lobbyEl = document.getElementById("screen-lobby");
+        if (lobbyEl && !lobbyEl.classList.contains("hidden")) {
+          renderLobby();
+        }
+      }
     }
   }
 
-  function filterAndSortRows(nowSec) {
-    const q = utils.normalizeKeyText(progState.searchQuery);
-    const stFilter = progState.statusFilter;
-    const lvFilter = progState.levelFilter;
+  function openProgress(scopeInput) {
+    state.progressReturnPath = state.currentPath;
+    state.progressStatusFilter = "all";
+    state.progressLevelFilter = "all";
+    state.progressSearch = "";
+    state.progressPageLimit = PROGRESS_PAGE_SIZE;
 
-    const out = progState.loadedRows.filter((row) => {
-      const p = App.data.getCardProgress(row.deckId, row.card);
-      if (!matchesLevelFilter(p, lvFilter)) return false;
+    const searchInput = document.getElementById("progress-search");
+    if (searchInput) searchInput.value = "";
+    const statusSel = document.getElementById("progress-status");
+    if (statusSel) statusSel.value = "all";
 
-      if (stFilter === "due" && !srs.isCardDue(p, nowSec)) return false;
-      if (stFilter === "new" && p.lv !== 0) return false;
-      if (stFilter === "learning" && (p.lv < 1 || p.lv > 3)) return false;
-      if (stFilter === "known" && (p.lv < 5 || p.lv > 6)) return false;
-      if (stFilter === "mastered" && p.lv < 8) return false;
+    let scope = { type: "all", path: "", deckId: "", title: "Tất cả từ vựng" };
+    if (scopeInput && typeof scopeInput === "object") {
+      scope = Object.assign({}, scope, scopeInput);
+    } else if (typeof scopeInput === "string" && scopeInput) {
+      const asDeck = findDeckMeta(scopeInput);
+      if (asDeck) {
+        scope = {
+          type: "deck",
+          deckId: getDeckId(asDeck),
+          path: getDeckFolderPath(asDeck),
+          title: getDeckTitle(asDeck),
+        };
+      } else {
+        scope = {
+          type: "folder",
+          path: normalizeFolderPath(scopeInput),
+          deckId: "",
+          title: normalizeFolderPath(scopeInput),
+        };
+      }
+    }
 
-      if (q) {
-        const hay = utils.normalizeKeyText(
-          row.card.displayMain +
-            " " +
-            row.card.displaySub +
-            " " +
-            row.card.back +
-            " " +
-            (row.card.note || "") +
-            " " +
-            row.deckName
+    state.progressScope = scope;
+    state.progressItems = [];
+
+    populateProgressScopeSelect();
+
+    const ui = getUi();
+    if (ui && typeof ui.showScreen === "function") {
+      ui.showScreen("screen-progress");
+    }
+
+    loadScopeData(scope);
+  }
+
+  function closeProgress() {
+    state.progressLoadToken += 1;
+    state.progressLoading = false;
+    state.currentPath = state.progressReturnPath;
+    const ui = getUi();
+    if (ui && typeof ui.showScreen === "function") {
+      ui.showScreen("screen-lobby");
+    }
+    renderLobby();
+  }
+
+  function getFilteredProgressItems() {
+    const query = normalizeTextKey(state.progressSearch);
+    const statusFilter = state.progressStatusFilter || "all";
+    const lvFilter = state.progressLevelFilter || "all";
+    const ts = nowSec();
+    const srs = getSrs();
+
+    let list = state.progressItems.filter((it) => {
+      const p = it.progress || {};
+      const lv = Number(p.lv) || 0;
+
+      if (statusFilter === "due") {
+        if (!(srs && srs.isDue(p, ts))) return false;
+      } else if (statusFilter === "new") {
+        if (lv !== 0) return false;
+      } else if (statusFilter === "learning") {
+        if (lv < 1 || lv > 3) return false;
+      } else if (statusFilter === "known") {
+        if (lv !== 5 && lv !== 6) return false;
+      } else if (statusFilter === "mastered") {
+        if (lv < 8) return false;
+      }
+
+      if (lvFilter === "due") {
+        if (!(srs && srs.isDue(p, ts))) return false;
+      } else if (lvFilter === "hard") {
+        if (!p.hard) return false;
+      } else if (lvFilter !== "all") {
+        if (String(lv) !== String(lvFilter)) return false;
+      }
+
+      if (query) {
+        const hay = normalizeTextKey(
+          it.front + " " + it.back + " " + it.note + " " + it.deckName
         );
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(query)) return false;
       }
       return true;
     });
 
-    out.sort((a, b) => {
-      const pa = App.data.getCardProgress(a.deckId, a.card);
-      const pb = App.data.getCardProgress(b.deckId, b.card);
-      const dueA = srs.isCardDue(pa, nowSec) ? 1 : 0;
-      const dueB = srs.isCardDue(pb, nowSec) ? 1 : 0;
-      if (dueB !== dueA) return dueB - dueA;
-      if (dueA && dueB && pa.due !== pb.due) return pa.due - pb.due;
-      if (pa.lv !== pb.lv) return pa.lv - pb.lv;
-      const subA = srs.getSubStep(pa);
-      const subB = srs.getSubStep(pb);
-      if (subA !== subB) return subA - subB;
-      return utils.naturalCompare(a.card.displayMain, b.card.displayMain);
+    const sortMode = state.progressSort || "due_first";
+    list = list.slice();
+    list.sort((a, b) => {
+      const pa = a.progress || {};
+      const pb = b.progress || {};
+      if (sortMode === "lv_asc") {
+        if ((pa.lv || 0) !== (pb.lv || 0)) return (pa.lv || 0) - (pb.lv || 0);
+        return naturalCompare(a.kana || a.front, b.kana || b.front);
+      }
+      if (sortMode === "lv_desc") {
+        if ((pa.lv || 0) !== (pb.lv || 0)) return (pb.lv || 0) - (pa.lv || 0);
+        return naturalCompare(a.kana || a.front, b.kana || b.front);
+      }
+      if (sortMode === "wrong_desc") {
+        if ((pb.wrongCount || 0) !== (pa.wrongCount || 0)) {
+          return (pb.wrongCount || 0) - (pa.wrongCount || 0);
+        }
+        return (pb.lapses || 0) - (pa.lapses || 0);
+      }
+      if (sortMode === "alpha") {
+        return naturalCompare(a.kana || a.front, b.kana || b.front);
+      }
+      const aDue = srs && srs.isDue(pa, ts) ? 1 : 0;
+      const bDue = srs && srs.isDue(pb, ts) ? 1 : 0;
+      if (bDue !== aDue) return bDue - aDue;
+      if ((pa.lv || 0) > 0 && (pb.lv || 0) > 0 && pa.due !== pb.due) {
+        return pa.due - pb.due;
+      }
+      if ((pa.lv || 0) !== (pb.lv || 0)) return (pa.lv || 0) - (pb.lv || 0);
+      return naturalCompare(a.kana || a.front, b.kana || b.front);
     });
 
-    progState.filteredRows = out;
-    return out;
+    return list;
   }
 
-  function buildProgressRowHtml(row, rowIdx, nowSec) {
-    const p = App.data.getCardProgress(row.deckId, row.card);
-    const isDue = srs.isCardDue(p, nowSec);
-    const label = srs.getLevelLabel(p);
-    const dueText = srs.formatDueText(p, nowSec);
-    const intText = srs.formatIntervalShort(p.interval);
-    const disableMinus = p.lv <= 0;
-
-    return (
-      '<article class="prog-row' +
-      (isDue ? " is-due" : "") +
-      '" data-row-idx="' +
-      rowIdx +
-      '">' +
-      '<div class="prog-word">' +
-      '<div class="prog-word-main">' +
-      '<span class="prog-ja">' +
-      ui.escapeHtml(row.card.displayMain) +
-      "</span>" +
-      (row.card.displaySub
-        ? '<span class="prog-sub">' + ui.escapeHtml(row.card.displaySub) + "</span>"
-        : "") +
-      (row.card.isEdited ? '<span class="badge-edited">Đã sửa</span>' : "") +
-      "</div>" +
-      '<div class="prog-meaning">' +
-      ui.escapeHtml(row.card.back) +
-      "</div>" +
-      '<div class="prog-meta">' +
-      '<span class="prog-deck-tag">' +
-      ui.escapeHtml(row.deckName) +
-      "</span>" +
-      '<span class="lv-badge lv-' +
-      p.lv +
-      '">' +
-      ui.escapeHtml(label) +
-      "</span>" +
-      '<span class="prog-due-text' +
-      (isDue ? " txt-due" : "") +
-      '">' +
-      ui.escapeHtml(dueText) +
-      "</span>" +
-      (p.lv > 0
-        ? '<span class="prog-interval">Chu kỳ: ' + ui.escapeHtml(intText) + "</span>"
-        : "") +
-      '<span class="prog-counts">✓' +
-      p.okCount +
-      " / ✗" +
-      p.wrongCount +
-      "</span>" +
-      "</div>" +
-      "</div>" +
-      '<div class="prog-actions">' +
-      '<button type="button" class="btn-icon" data-p-action="speak" data-row-idx="' +
-      rowIdx +
-      '" title="Nghe phát âm" aria-label="Nghe phát âm">🔊</button>' +
-      '<button type="button" class="btn-lv" data-p-action="lv-down" data-row-idx="' +
-      rowIdx +
-      '" title="Giảm bậc / bước (giữ tối thiểu Lv1 nếu đã học)"' +
-      (disableMinus ? " disabled" : "") +
-      ">−</button>" +
-      '<button type="button" class="btn-lv" data-p-action="lv-up" data-row-idx="' +
-      rowIdx +
-      '" title="Tăng bậc / bước">+</button>' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-p-action="edit" data-row-idx="' +
-      rowIdx +
-      '">Sửa</button>' +
-      "</div>" +
-      "</article>"
-    );
+  function getManualStepOptions() {
+    const srs = getSrs();
+    if (srs && typeof srs.getStepOptions === "function") {
+      return srs.getStepOptions();
+    }
+    return getLevels().map((lv) => ({
+      value: lv + ":0",
+      lv,
+      rep: 0,
+      label: "Lv" + lv,
+    }));
   }
 
-  function renderList(resetLimit) {
-    const els = getProgEls();
-    if (!els.screen) return;
+  function renderProgress() {
+    const screen = document.getElementById("screen-progress");
+    if (!screen) return;
 
-    if (resetLimit) progState.renderLimit = PAGE_SIZE;
-    const nowSec = utils.nowSec();
+    const allDecks = getAllDecks();
+    const targetDecks = resolveScopeDecks(state.progressScope, allDecks);
+    const appState = getAppState();
+    const progressMap = (appState && appState.progress) || {};
+    const ts = nowSec();
+    const srs = getSrs();
 
-    renderSummaryAndPills(els, nowSec);
-    const rows = filterAndSortRows(nowSec);
-
-    if (els.countLabel) {
-      els.countLabel.textContent = "Hiển thị " + Math.min(rows.length, progState.renderLimit) + " / " + rows.length + " từ";
-    }
-    if (els.btnQuizFiltered) {
-      els.btnQuizFiltered.disabled = rows.length === 0 || progState.loading;
-      els.btnQuizFiltered.textContent = "Ôn tập danh sách (" + rows.length + ")";
+    const searchClearBtn = document.getElementById("btn-progress-search-clear");
+    if (searchClearBtn) {
+      searchClearBtn.classList.toggle("hidden", !state.progressSearch);
     }
 
-    if (els.loadingEl) {
-      els.loadingEl.classList.toggle("hidden", !progState.loading);
+    const loadingEl = document.getElementById("progress-loading");
+    if (loadingEl) {
+      loadingEl.classList.toggle("hidden", !state.progressLoading);
     }
 
-    if (!els.listEl) return;
-    if (progState.loading) {
-      els.listEl.innerHTML = "";
-      if (els.moreWrap) els.moreWrap.classList.add("hidden");
+    const scopeStats = getFolderStats(targetDecks, progressMap, allDecks, ts);
+    const solidCount = getSolidCount(scopeStats);
+    const summaryEl = document.getElementById("progress-summary");
+    if (summaryEl) {
+      summaryEl.innerHTML =
+        '<div class="progress-summary-top">' +
+        "<span>" +
+        scopeStats.tracked +
+        "/" +
+        scopeStats.total +
+        " từ đã học (" +
+        scopeStats.progressPct +
+        "%)</span>" +
+        "<span>Cần ôn: <strong>" +
+        scopeStats.due +
+        "</strong> · Vững (Lv8–10): <strong>" +
+        formatPct(solidCount, scopeStats.total) +
+        "</strong></span>" +
+        "</div>" +
+        buildProgressBarHtml(scopeStats, "srs-bar-lg");
+    }
+
+    const pillsEl = document.getElementById("progress-level-pills");
+    if (pillsEl) {
+      const countsByLv = {};
+      let dueCnt = 0;
+      let hardCnt = 0;
+      getLevels().forEach((lv) => {
+        countsByLv[lv] = 0;
+      });
+      state.progressItems.forEach((it) => {
+        const p = it.progress || {};
+        const lv = Number(p.lv) || 0;
+        countsByLv[lv] = (countsByLv[lv] || 0) + 1;
+        if (srs && srs.isDue(p, ts)) dueCnt += 1;
+        if (p.hard) hardCnt += 1;
+      });
+
+      const makePill = (val, label, cnt, color) => {
+        const active = String(state.progressLevelFilter) === String(val);
+        const style =
+          color && !active
+            ? ' style="border-color:' +
+              esc(color) +
+              ";color:" +
+              esc(color) +
+              ';"'
+            : "";
+        return (
+          '<button type="button" class="filter-chip' +
+          (active ? " active" : "") +
+          '" data-lv-filter="' +
+          esc(val) +
+          '"' +
+          style +
+          ">" +
+          esc(label) +
+          ' <span class="chip-count">' +
+          cnt +
+          "</span></button>"
+        );
+      };
+
+      const pills = [
+        makePill("all", "Tất cả", state.progressItems.length),
+        makePill("due", "Đến hạn", dueCnt, "#f59e0b"),
+        makePill("hard", "Khó", hardCnt, "#ef4444"),
+      ];
+      getLevels().forEach((lv) => {
+        const m = getLevelMeta(lv);
+        pills.push(
+          makePill(String(lv), m.shortLabel, countsByLv[lv] || 0, m.color)
+        );
+      });
+      pillsEl.innerHTML = pills.join("");
+    }
+
+    const listEl = document.getElementById("progress-list");
+    const moreWrap = document.getElementById("progress-more-wrap");
+    const moreBtn = document.getElementById("btn-progress-more");
+    if (!listEl) return;
+
+    if (state.progressLoading && state.progressItems.length === 0) {
+      listEl.innerHTML = '<div class="empty-box">Đang tải danh sách từ...</div>';
+      moreWrap && moreWrap.classList.add("hidden");
+      setTextIfExists("progress-result-count", "Đang tải...");
       return;
     }
 
-    if (rows.length === 0) {
-      els.listEl.innerHTML = '<div class="empty-box">Không có từ nào khớp bộ lọc.</div>';
-      if (els.moreWrap) els.moreWrap.classList.add("hidden");
+    const filtered = getFilteredProgressItems();
+    setTextIfExists("progress-result-count", filtered.length + " từ");
+
+    if (filtered.length === 0) {
+      listEl.innerHTML =
+        '<div class="empty-box">Không có từ vựng nào khớp bộ lọc.</div>';
+      moreWrap && moreWrap.classList.add("hidden");
       return;
     }
 
-    const slice = rows.slice(0, progState.renderLimit);
-    els.listEl.innerHTML = slice.map((r, i) => buildProgressRowHtml(r, i, nowSec)).join("");
+    const slice = filtered.slice(0, state.progressPageLimit);
+    const stepOptions = getManualStepOptions();
 
-    if (els.moreWrap && els.btnMore) {
-      const remain = rows.length - slice.length;
-      els.moreWrap.classList.toggle("hidden", remain <= 0);
+    const rows = slice.map((it) => {
+      const p = it.progress || {};
+      const curLv = Number(p.lv) || 0;
+      const curRep =
+        srs && typeof srs.normalizeSubstepRep === "function"
+          ? srs.normalizeSubstepRep(curLv, p.rep)
+          : 0;
+      const curStepVal = curLv + ":" + curRep;
+      const lvMeta = getLevelMeta(curLv, curRep);
+      const dueText =
+        srs && typeof srs.formatDueStatus === "function"
+          ? srs.formatDueStatus(p, ts)
+          : "";
+
+      const optsHtml = stepOptions
+        .map(
+          (opt) =>
+            '<option value="' +
+            esc(opt.value) +
+            '"' +
+            (opt.value === curStepVal ? " selected" : "") +
+            ">" +
+            esc(opt.label) +
+            "</option>"
+        )
+        .join("");
+
+      return (
+        '<div class="word-row" data-deck-id="' +
+        esc(it.deckId) +
+        '" data-card-key="' +
+        esc(it.cardKey) +
+        '">' +
+        '  <div class="word-row-main">' +
+        '    <div class="word-row-top">' +
+        '      <span class="word-kana">' +
+        esc(it.kana || it.front) +
+        "</span>" +
+        (it.kanji
+          ? '<span class="word-kanji">' + esc(it.kanji) + "</span>"
+          : "") +
+        '      <span class="word-lv-badge" style="color:' +
+        esc(lvMeta.color) +
+        ";background:" +
+        esc(lvMeta.bg) +
+        ';">' +
+        esc(lvMeta.badge) +
+        "</span>" +
+        (it.edited ? '<span class="badge badge-edited">Đã sửa</span>' : "") +
+        "    </div>" +
+        '    <div class="word-back">' +
+        esc(it.back) +
+        "</div>" +
+        '    <div class="word-meta">' +
+        (state.progressScope.type !== "deck"
+          ? '<span class="word-deck-tag">' + esc(it.deckName) + "</span>"
+          : "") +
+        "<span>" +
+        esc(dueText) +
+        "</span>" +
+        (p.okCount || p.wrongCount
+          ? "<span>Đúng " +
+            (p.okCount || 0) +
+            " · Sai " +
+            (p.wrongCount || 0) +
+            "</span>"
+          : "") +
+        "    </div>" +
+        "  </div>" +
+        '  <div class="word-row-actions">' +
+        '    <button type="button" class="icon-btn" data-action="word-audio" title="Nghe phát âm">🔊</button>' +
+        '    <button type="button" class="icon-btn" data-action="word-edit" title="Sửa từ">✏️</button>' +
+        '    <select class="lv-select" data-action="word-level" title="Đổi nấc SRS">' +
+        optsHtml +
+        "</select>" +
+        "  </div>" +
+        "</div>"
+      );
+    });
+
+    listEl.innerHTML = rows.join("");
+
+    const remain = filtered.length - slice.length;
+    if (moreWrap && moreBtn) {
       if (remain > 0) {
-        els.btnMore.textContent = "Xem thêm (" + remain + " từ còn lại)";
+        moreWrap.classList.remove("hidden");
+        moreBtn.textContent =
+          "Xem thêm " +
+          Math.min(remain, PROGRESS_PAGE_SIZE) +
+          " từ (còn " +
+          remain +
+          ")";
+      } else {
+        moreWrap.classList.add("hidden");
       }
     }
   }
 
-  function loadScopeData() {
-    const token = ++progState.loadToken;
-    const decks = resolveScopeDecks();
-    progState.loading = true;
-    renderList(true);
-
-    App.data
-      .loadMultipleDecks(decks.map((d) => d.id), false)
-      .then((results) => {
-        if (token !== progState.loadToken) return;
-        const rows = [];
-        results.forEach((res) => {
-          const deck = App.data.getDeckById(res.deckId);
-          const deckName = deck ? deck.name : res.deckId;
-          (res.cards || []).forEach((card) => {
-            rows.push({ deckId: res.deckId, deckName, card });
-          });
-        });
-        progState.loadedRows = rows;
-        progState.loading = false;
-        renderList(true);
-      })
-      .catch((err) => {
-        if (token !== progState.loadToken) return;
-        progState.loading = false;
-        ui.toast("Lỗi tải danh sách từ: " + (err.message || err), "error");
-        renderList(true);
-      });
+  function findProgressItem(deckId, cardKey) {
+    const ck = cleanDeckKey(deckId);
+    for (let i = 0; i < state.progressItems.length; i += 1) {
+      const it = state.progressItems[i];
+      if (cleanDeckKey(it.deckId) === ck && it.cardKey === cardKey) {
+        return it;
+      }
+    }
+    return null;
   }
 
-  function updateSingleRowDom(rowIdx) {
-    const els = getProgEls();
-    const row = progState.filteredRows[rowIdx];
-    if (!row || !els.listEl) return;
-    const nowSec = utils.nowSec();
-    const existingEl = els.listEl.querySelector('[data-row-idx="' + rowIdx + '"]');
-    if (existingEl) {
-      existingEl.outerHTML = buildProgressRowHtml(row, rowIdx, nowSec);
+  function updateCardManualLevel(deckId, cardKey, rawStepVal) {
+    const srs = getSrs();
+    const st = getStorage();
+    const item = findProgressItem(deckId, cardKey);
+    const curEntry = item ? item.progress : srs.makeEmptyEntry();
+
+    const parts = String(rawStepVal || "0:0").split(":");
+    const targetLv = Number(parts[0]) || 0;
+    const targetRep = parts.length > 1 ? Number(parts[1]) || 0 : 0;
+
+    const nextEntry = srs.setManualLevel(curEntry, targetLv, {
+      rep: targetRep,
+      nowSec: nowSec(),
+    });
+
+    if (App.data && typeof App.data.setCardProgress === "function") {
+      App.data.setCardProgress(
+        deckId,
+        item ? item.card : cardKey,
+        nextEntry,
+        { source: "progress-manual" }
+      );
+    } else {
+      const appState = getAppState();
+      if (!appState.progress || typeof appState.progress !== "object") {
+        appState.progress = {};
+      }
+      if (!appState.progress[deckId]) appState.progress[deckId] = {};
+      appState.progress[deckId][cardKey] = nextEntry;
+      if (st && typeof st.markDeckDirty === "function") {
+        st.markDeckDirty(deckId);
+      }
+      if (st && typeof st.saveState === "function") {
+        st.saveState(appState);
+      }
+      window.dispatchEvent(
+        new CustomEvent("app:progress-changed", {
+          detail: { source: "progress-manual", deckId, cardKey },
+        })
+      );
     }
-    renderSummaryAndPills(els, nowSec);
-  }
 
-  function handleProgressClick(ev) {
-    const pill = ev.target.closest("[data-lv]");
-    if (pill) {
-      progState.levelFilter = pill.getAttribute("data-lv") || "all";
-      renderList(true);
-      return;
-    }
-
-    const btn = ev.target.closest("[data-p-action]");
-    if (!btn) return;
-
-    const action = btn.getAttribute("data-p-action");
-    const rowIdx = Number(btn.getAttribute("data-row-idx"));
-    const row = progState.filteredRows[rowIdx];
-    if (!row) return;
-
-    if (action === "speak") {
-      App.audio.unlockAudio();
-      App.audio.speak(row.card.speechText, { lang: "ja-JP", button: btn });
-    } else if (action === "lv-up" || action === "lv-down") {
-      const cur = App.data.getCardProgress(row.deckId, row.card);
-      const next = srs.adjustCardLevel(cur, action === "lv-up" ? 1 : -1);
-      App.data.setCardProgress(row.deckId, row.card, next);
-      updateSingleRowDom(rowIdx);
-      ui.toast(
-        row.card.displayMain + " → " + srs.getLevelLabel(next),
+    if (item) item.progress = nextEntry;
+    renderProgress();
+    getUi() &&
+      getUi().toast(
+        "Đã chuyển sang " + srs.formatLevelBadge(nextEntry) + ".",
         "info"
       );
-    } else if (action === "edit") {
-      App.edit.openEditModal(row.deckId, row.card, () => {
-        updateSingleRowDom(rowIdx);
-      });
-    }
   }
 
-  function bindProgressEvents() {
-    const els = getProgEls();
-    if (!els.screen) return;
+  function startFilteredProgressQuiz() {
+    const filtered = getFilteredProgressItems();
+    if (filtered.length === 0) {
+      getUi() && getUi().toast("Không có từ nào trong danh sách để ôn.", "info");
+      return;
+    }
+    const payload = filtered.map((it) => ({
+      deckId: it.deckId,
+      card: it.card,
+      progress: it.progress,
+    }));
 
-    els.screen.addEventListener("click", handleProgressClick);
-
-    if (els.btnBack) {
-      els.btnBack.addEventListener("click", close);
-    }
-    if (els.scopeSelect) {
-      els.scopeSelect.addEventListener("change", () => {
-        progState.scopeValue = els.scopeSelect.value || "all";
-        loadScopeData();
-      });
-    }
-    if (els.searchInput) {
-      els.searchInput.addEventListener("input", () => {
-        progState.searchQuery = els.searchInput.value;
-        if (els.searchClear) {
-          els.searchClear.classList.toggle("hidden", !progState.searchQuery);
-        }
-        renderList(true);
-      });
-    }
-    if (els.searchClear) {
-      els.searchClear.addEventListener("click", () => {
-        progState.searchQuery = "";
-        if (els.searchInput) {
-          els.searchInput.value = "";
-          els.searchInput.focus();
-        }
-        els.searchClear.classList.add("hidden");
-        renderList(true);
-      });
-    }
-    if (els.statusSelect) {
-      els.statusSelect.addEventListener("change", () => {
-        progState.statusFilter = els.statusSelect.value || "all";
-        renderList(true);
-      });
-    }
-    if (els.btnMore) {
-      els.btnMore.addEventListener("click", () => {
-        progState.renderLimit += PAGE_SIZE;
-        renderList(false);
-      });
-    }
-    if (els.btnQuizFiltered) {
-      els.btnQuizFiltered.addEventListener("click", () => {
-        if (progState.filteredRows.length === 0 || !App.quiz) return;
-        App.audio.unlockAudio();
-        const items = progState.filteredRows.map((r) => ({
-          deckId: r.deckId,
-          deckName: r.deckName,
-          card: r.card,
-        }));
-        App.quiz.startCustomItems(items, "Ôn theo bộ lọc (" + items.length + " từ)");
-      });
-    }
-
-    window.addEventListener("app:data-synced", () => {
-      if (els.screen && !els.screen.classList.contains("hidden")) {
-        renderList(false);
+    if (App.quiz) {
+      if (typeof App.quiz.startFiltered === "function") {
+        App.quiz.startFiltered(payload, state.progressScope.title);
+        return;
       }
+      if (typeof App.quiz.startCards === "function") {
+        App.quiz.startCards(payload, { title: state.progressScope.title });
+        return;
+      }
+      if (typeof App.quiz.startCustom === "function") {
+        App.quiz.startCustom(payload, state.progressScope.title);
+        return;
+      }
+      if (typeof App.quiz.start === "function") {
+        App.quiz.start({
+          type: "custom",
+          items: payload,
+          title: state.progressScope.title || "Ôn danh sách lọc",
+        });
+        return;
+      }
+    }
+    getUi() && getUi().toast("Module ôn danh sách chưa sẵn sàng.", "info");
+  }
+
+  function playWordAudio(item) {
+    if (!item) return;
+    const text = item.kana || item.front || "";
+    if (App.audio) {
+      if (typeof App.audio.playText === "function") {
+        App.audio.playText(text, "ja-JP");
+        return;
+      }
+      if (typeof App.audio.speak === "function") {
+        App.audio.speak(text);
+        return;
+      }
+    }
+    if ("speechSynthesis" in window && text) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(text);
+        utt.lang = "ja-JP";
+        window.speechSynthesis.speak(utt);
+      } catch (_err) {
+        // Bỏ qua lỗi TTS trình duyệt
+      }
+    }
+  }
+
+  function openWordEditor(item) {
+    if (!item) return;
+    if (App.edit && typeof App.edit.open === "function") {
+      App.edit.open({
+        deckId: item.deckId,
+        cardKey: item.cardKey,
+        card: item.card,
+        front: item.front,
+        back: item.back,
+        onSaved: () => {
+          rebuildProgressItemsFromCache();
+          renderProgress();
+        },
+      });
+      return;
+    }
+    if (App.audio && typeof App.audio.openEditModal === "function") {
+      App.audio.openEditModal(item.deckId, item.card);
+      return;
+    }
+    getUi() && getUi().toast("Hộp thoại sửa từ chưa sẵn sàng.", "info");
+  }
+
+  // ===== LÀM TƯƠI & SỰ KIỆN ĐỒNG BỘ / RELOAD =====
+  function refreshVisibleScreen() {
+    const progEl = document.getElementById("screen-progress");
+    const lobbyEl = document.getElementById("screen-lobby");
+
+    if (progEl && !progEl.classList.contains("hidden")) {
+      rebuildProgressItemsFromCache();
+      renderProgress();
+    }
+    if (lobbyEl && !lobbyEl.classList.contains("hidden")) {
+      renderLobby();
+    }
+  }
+
+  function handleExternalStateChange(reason) {
+    const st = getStorage();
+    if (
+      reason === "storage" ||
+      reason === "pageshow" ||
+      reason === "visibility"
+    ) {
+      if (st && typeof st.loadState === "function") {
+        st.loadState();
+      }
+    }
+    if (
+      (reason === "sync" || reason === "card-edited" || reason === "data") &&
+      App.data &&
+      typeof App.data.refreshAllLoadedEdits === "function"
+    ) {
+      App.data.refreshAllLoadedEdits();
+    }
+    if (reason === "decks-changed") {
+      populateProgressScopeSelect();
+    }
+    refreshVisibleScreen();
+    scheduleBackgroundPreload(80);
+  }
+
+  // ===== GẮN SỰ KIỆN DOM =====
+  function bindEvents() {
+    const lobbyEl = document.getElementById("screen-lobby");
+    if (lobbyEl && lobbyEl.dataset.lobbyBound !== "1") {
+      lobbyEl.dataset.lobbyBound = "1";
+
+      lobbyEl.addEventListener("click", (e) => {
+        const crumbBtn = e.target.closest("[data-crumb-path]");
+        if (crumbBtn) {
+          e.stopPropagation();
+          openFolder(crumbBtn.getAttribute("data-crumb-path") || "");
+          return;
+        }
+
+        const actionBtn = e.target.closest("[data-action]");
+        if (actionBtn) {
+          e.stopPropagation();
+          const action = actionBtn.getAttribute("data-action");
+          const fPath = actionBtn.getAttribute("data-folder-path") || "";
+          const dId = actionBtn.getAttribute("data-deck-id") || "";
+          if (action === "go-up") openFolder(fPath);
+          else if (action === "folder-study") startFolderQuiz(fPath, false);
+          else if (action === "folder-progress") {
+            openProgress({
+              type: "folder",
+              path: fPath,
+              title: fPath || "Thư mục",
+            });
+          } else if (action === "deck-study") startDeckQuiz(dId);
+          else if (action === "deck-progress") openProgress(dId);
+          else if (action === "deck-delete") deleteCustomDeck(dId);
+          return;
+        }
+
+        // Nút con hoặc input bên trong card không được kích hoạt mở card
+        if (e.target.closest("button, a, input, select, textarea, label")) {
+          return;
+        }
+
+        const folderCard = e.target.closest(".folder-card[data-folder-path]");
+        if (folderCard) {
+          openFolder(folderCard.getAttribute("data-folder-path") || "");
+          return;
+        }
+
+        const deckCard = e.target.closest(".deck-card[data-deck-id]");
+        if (deckCard) {
+          startDeckQuiz(deckCard.getAttribute("data-deck-id") || "");
+        }
+      });
+
+      lobbyEl.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const target = e.target;
+        if (!target || target.matches("button, a, input, select, textarea")) {
+          return;
+        }
+        if (target.classList.contains("folder-card")) {
+          e.preventDefault();
+          openFolder(target.getAttribute("data-folder-path") || "");
+        } else if (target.classList.contains("deck-card")) {
+          e.preventDefault();
+          startDeckQuiz(target.getAttribute("data-deck-id") || "");
+        }
+      });
+    }
+
+    const bindClick = (id, fn) => {
+      const el = document.getElementById(id);
+      if (el && el.dataset.lobbyBound !== "1") {
+        el.dataset.lobbyBound = "1";
+        el.addEventListener("click", fn);
+      }
+    };
+
+    bindClick("btn-review-global-due", () => startGlobalDueQuiz());
+    bindClick("btn-review-folder", () => {
+      if (state.currentPath) startFolderQuiz(state.currentPath, false);
     });
+    bindClick("btn-review-folder-due", () => {
+      if (state.currentPath) startFolderQuiz(state.currentPath, true);
+    });
+    bindClick("btn-open-progress", () => {
+      openProgress({
+        type: "all",
+        path: "",
+        deckId: "",
+        title: "Tất cả từ vựng",
+      });
+    });
+
+    const searchInput = document.getElementById("lobby-search");
+    if (searchInput && searchInput.dataset.lobbyBound !== "1") {
+      searchInput.dataset.lobbyBound = "1";
+      searchInput.addEventListener("input", () => {
+        state.searchQuery = searchInput.value || "";
+        renderLobby();
+      });
+    }
+    bindClick("btn-lobby-search-clear", () => {
+      state.searchQuery = "";
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+      renderLobby();
+    });
+
+    const sortSelect = document.getElementById("lobby-sort");
+    if (sortSelect && sortSelect.dataset.lobbyBound !== "1") {
+      sortSelect.dataset.lobbyBound = "1";
+      sortSelect.addEventListener("change", () => {
+        state.sortMode = sortSelect.value || "due_first";
+        const st = getStorage();
+        if (st && typeof st.updateSettings === "function") {
+          st.updateSettings({ sortMode: state.sortMode });
+        }
+        renderLobby();
+      });
+    }
+
+    const dueOnlyEl = document.getElementById("lobby-due-only");
+    if (dueOnlyEl && dueOnlyEl.dataset.lobbyBound !== "1") {
+      dueOnlyEl.dataset.lobbyBound = "1";
+      dueOnlyEl.addEventListener("change", () => {
+        state.dueOnly = Boolean(dueOnlyEl.checked);
+        renderLobby();
+      });
+    }
+
+    // Gắn sự kiện màn Tiến độ
+    const progEl = document.getElementById("screen-progress");
+    if (progEl && progEl.dataset.progressBound !== "1") {
+      progEl.dataset.progressBound = "1";
+
+      progEl.addEventListener("click", (e) => {
+        if (e.target.closest("#btn-progress-back")) {
+          closeProgress();
+          return;
+        }
+        if (e.target.closest("#btn-progress-quiz-filtered")) {
+          startFilteredProgressQuiz();
+          return;
+        }
+        if (e.target.closest("#btn-progress-more")) {
+          state.progressPageLimit += PROGRESS_PAGE_SIZE;
+          renderProgress();
+          return;
+        }
+        if (e.target.closest("#btn-progress-search-clear")) {
+          state.progressSearch = "";
+          state.progressPageLimit = PROGRESS_PAGE_SIZE;
+          const inp = document.getElementById("progress-search");
+          if (inp) {
+            inp.value = "";
+            inp.focus();
+          }
+          renderProgress();
+          return;
+        }
+
+        const lvChip = e.target.closest("[data-lv-filter]");
+        if (lvChip) {
+          state.progressLevelFilter =
+            lvChip.getAttribute("data-lv-filter") || "all";
+          // Tránh giao cắt vô nghĩa giữa dropdown trạng thái và pill mức SRS
+          if (state.progressLevelFilter !== "all") {
+            state.progressStatusFilter = "all";
+            const stSel = document.getElementById("progress-status");
+            if (stSel) stSel.value = "all";
+          }
+          state.progressPageLimit = PROGRESS_PAGE_SIZE;
+          renderProgress();
+          return;
+        }
+
+        const actionBtn = e.target.closest("[data-action]");
+        if (!actionBtn) return;
+        const action = actionBtn.getAttribute("data-action");
+        const row = actionBtn.closest(".word-row");
+        if (!row) return;
+        const item = findProgressItem(
+          row.getAttribute("data-deck-id") || "",
+          row.getAttribute("data-card-key") || ""
+        );
+        if (action === "word-audio") playWordAudio(item);
+        else if (action === "word-edit") openWordEditor(item);
+      });
+
+      progEl.addEventListener("change", (e) => {
+        const target = e.target;
+        if (!target) return;
+
+        if (target.matches("[data-action='word-level']")) {
+          const row = target.closest(".word-row");
+          if (!row) return;
+          updateCardManualLevel(
+            row.getAttribute("data-deck-id") || "",
+            row.getAttribute("data-card-key") || "",
+            target.value
+          );
+          return;
+        }
+
+        if (target.id === "progress-scope") {
+          const val = target.value || "all";
+          let nextScope = {
+            type: "all",
+            path: "",
+            deckId: "",
+            title: "Tất cả từ vựng",
+          };
+          if (val.startsWith("folder:")) {
+            const p = val.slice("folder:".length);
+            nextScope = { type: "folder", path: p, deckId: "", title: p };
+          } else if (val.startsWith("deck:")) {
+            const dId = val.slice("deck:".length);
+            const meta = findDeckMeta(dId);
+            nextScope = {
+              type: "deck",
+              deckId: meta ? getDeckId(meta) : dId,
+              path: meta ? getDeckFolderPath(meta) : "",
+              title: meta ? getDeckTitle(meta) : dId,
+            };
+          }
+          state.progressScope = nextScope;
+          state.progressPageLimit = PROGRESS_PAGE_SIZE;
+          loadScopeData(nextScope);
+          return;
+        }
+
+        if (target.id === "progress-status") {
+          state.progressStatusFilter = target.value || "all";
+          if (state.progressStatusFilter !== "all") {
+            state.progressLevelFilter = "all";
+          }
+          state.progressPageLimit = PROGRESS_PAGE_SIZE;
+          renderProgress();
+          return;
+        }
+
+        if (target.id === "progress-sort") {
+          state.progressSort = target.value || "due_first";
+          renderProgress();
+        }
+      });
+
+      const progSearch = document.getElementById("progress-search");
+      if (progSearch) {
+        progSearch.addEventListener("input", () => {
+          state.progressSearch = progSearch.value || "";
+          state.progressPageLimit = PROGRESS_PAGE_SIZE;
+          renderProgress();
+        });
+      }
+    }
+
+    if (!state.initialized) {
+      window.addEventListener("app:progress-changed", () =>
+        handleExternalStateChange("progress")
+      );
+      window.addEventListener("app:sync-done", () =>
+        handleExternalStateChange("sync")
+      );
+      window.addEventListener("app:data-synced", () =>
+        handleExternalStateChange("sync")
+      );
+      window.addEventListener("app:card-edited", () =>
+        handleExternalStateChange("card-edited")
+      );
+      window.addEventListener("app:decks-changed", () =>
+        handleExternalStateChange("decks-changed")
+      );
+      window.addEventListener("app:data-updated", () =>
+        handleExternalStateChange("data")
+      );
+      window.addEventListener("pageshow", () =>
+        handleExternalStateChange("pageshow")
+      );
+      window.addEventListener("storage", (e) => {
+        const key =
+          (getCfg() && getCfg().STORAGE_KEY) || "knowt_web_srs_state_v1";
+        if (!e || e.key === key || e.key === null) {
+          handleExternalStateChange("storage");
+        }
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          handleExternalStateChange("visibility");
+        }
+      });
+    }
   }
 
-  function initProgress() {
-    if (progState.initialized) return;
-    progState.initialized = true;
-    bindProgressEvents();
+  function init() {
+    const st = getStorage();
+    const appState =
+      st && typeof st.getState === "function" ? st.getState() : getAppState();
+    if (appState && appState.settings && appState.settings.sortMode) {
+      state.sortMode = appState.settings.sortMode;
+    }
+
+    bindEvents();
+    state.initialized = true;
+    renderLobby();
+    scheduleBackgroundPreload(60);
   }
 
-  function open(opts) {
-    initProgress();
-    const o = opts || {};
-    const els = getProgEls();
-
-    if (o.deckId) progState.scopeValue = "deck:" + o.deckId;
-    else if (o.folderPath) progState.scopeValue = "folder:" + utils.normalizePath(o.folderPath);
-    else progState.scopeValue = "all";
-
-    progState.statusFilter = o.status || "all";
-    progState.levelFilter = o.level !== undefined ? String(o.level) : "all";
-    progState.searchQuery = "";
-
-    populateScopeOptions(els);
-    if (els.statusSelect) els.statusSelect.value = progState.statusFilter;
-    if (els.searchInput) els.searchInput.value = "";
-    if (els.searchClear) els.searchClear.classList.add("hidden");
-
-    ui.showScreen("screen-progress");
-    loadScopeData();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    setTimeout(init, 0);
   }
 
-  function close() {
-    App.audio.stop();
-    ui.showScreen("screen-lobby");
-    lobby.render();
-  }
-
-  const progress = {
-    init: initProgress,
-    open,
-    close,
-    render: () => renderList(false),
-    refresh: loadScopeData,
+  App.lobby = {
+    init,
+    render: renderLobby,
+    renderLobby,
+    refresh: refreshVisibleScreen,
+    openFolder,
+    goUp,
+    getCurrentPath: () => state.currentPath,
+    preloadProgressDecks,
+    scheduleBackgroundPreload,
+    getLoadedCardsMap: () => buildCombinedLoadedCardsMap(getAllDecks()),
+    setLoadedCards,
+    invalidateLoadedCards,
+    buildProgressBarHtml,
+    getDeckStats,
+    getFolderStats,
+    getGlobalStats,
   };
 
-  App.lobby = lobby;
-  App.progress = progress;
+  App.progress = {
+    init: bindEvents,
+    open: openProgress,
+    openProgressScreen: openProgress,
+    close: closeProgress,
+    refresh: renderProgress,
+    loadScopeData,
+    setLevelFilter(lv) {
+      state.progressLevelFilter = String(lv || "all");
+      state.progressPageLimit = PROGRESS_PAGE_SIZE;
+      renderProgress();
+    },
+    setStatusFilter(st) {
+      state.progressStatusFilter = String(st || "all");
+      state.progressPageLimit = PROGRESS_PAGE_SIZE;
+      renderProgress();
+    },
+    setSearchQuery(q) {
+      state.progressSearch = String(q || "");
+      state.progressPageLimit = PROGRESS_PAGE_SIZE;
+      renderProgress();
+    },
+    setSortMode(mode) {
+      state.progressSort = String(mode || "due_first");
+      renderProgress();
+    },
+  };
 })();

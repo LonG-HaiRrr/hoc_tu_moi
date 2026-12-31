@@ -1,14 +1,11 @@
 /*
  * js06_quiz.js
- * - Tao phien hoc: bai don (smart/due/new/all), ca thu muc (de quy), toan cuc den han, danh sach loc
- * - Tron cheo crossCount (CHI lay tu da hoc den han tu bai khac, khong lay Lv0)
- * - Luoi dap an 2x2 nhan A/B/C/D, 1 nut loa lon o tren (khong co loa duoi), nut Cai dat ngay trong Quiz
- * - Tach dong 1 / dong phu 2+ kem huy hieu ••• va an giu 360ms phong to/thu nho dong phu (khong bam nham)
- * - Banner ket qua sieu gon 1 dong (an dap an ca khi dung & sai, chi hien chuyen level + thoi gian on lai)
- * - Tra loi sai se xep xuong cuoi vong hien tai de lam lai (van giu san toi thieu Lv1 qua js02_srs.js)
- * - An giu dong chinh / dong phu (kanji) de phong to (#quiz-zoom-overlay)
- * - Ho tro sua tu ngay trong luc lam bai, tu dong dong bo cuoi phien & phim tat 1-4 / Space / R / E
- * - Ho tro do tre tu phat am (autoPlayDelayMs: 0 - 10000ms) va tu huy timer khi thao tac som
+ * - Đồng bộ chữ ký với js02_srs.js, js03_data_sync.js, js05_lobby_progress.js
+ * - startFolder hỗ trợ cả (folderPath, { mode, onlyDue }) lẫn (folderPath, decks[], { onlyDue })
+ * - Xuất thêm alias startFolderDue, startFiltered, startCards, startCustom cho js05
+ * - Truyền { nowSec, allDecks, loadedCardsMap } vào computeDeckStatsFromMeta để đếm hạn ôn nhất quán
+ * - Trộn chéo so sánh cleanDeckKey tránh lấy nhầm thẻ cùng bài
+ * - Hiện đúng nấc phụ SRS (vd: Lv1 1/2 -> Lv1 2/2) qua formatLevelBadge / getLevelLabel
  */
 (function () {
   "use strict";
@@ -26,14 +23,14 @@
     initialized: false,
     active: false,
     modeTitle: "",
-    origin: null, // { type: "deck"|"folder"|"global"|"custom", ... }
-    queue: [], // [{ deckId, deckName, card, isCrossDeck, direction, isRetry? }]
+    origin: null,
+    queue: [],
     index: 0,
     answered: false,
-    lastResult: null, // { isCorrect, chosenIdx, correctIdx, prevProg, nextProg }
-    currentOptions: [], // [{ text, sub, isCorrect, refCard }]
+    lastResult: null,
+    currentOptions: [],
     stats: { correct: 0, wrong: 0, wrongItems: [] },
-    poolCards: [], // card pool de tao dap an nhieu
+    poolCards: [],
     autoNextTimer: null,
     autoPlayTimer: null,
     holdTimer: null,
@@ -46,6 +43,75 @@
     suppressOptClickUntil: 0,
     loading: false,
   };
+
+  /* ==================== ADAPTER TƯƠNG THÍCH js02 / js03 / js05 ==================== */
+
+  function cleanDeckKey(raw) {
+    if (App.data && typeof App.data.cleanDeckKey === "function") {
+      return App.data.cleanDeckKey(raw);
+    }
+    if (utils && typeof utils.cleanDeckKey === "function") {
+      return utils.cleanDeckKey(raw);
+    }
+    return String(raw || "")
+      .normalize("NFC")
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\.\/+/, "")
+      .replace(/\/{2,}/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^data\//i, "")
+      .replace(/\.json$/i, "")
+      .replace(/^\/+|\/+$/g, "");
+  }
+
+  function isDueCard(p, nowSec) {
+    if (!p) return false;
+    if (srs && typeof srs.isDue === "function") {
+      return Boolean(srs.isDue(p, nowSec));
+    }
+    if (srs && typeof srs.isCardDue === "function") {
+      return Boolean(srs.isCardDue(p, nowSec));
+    }
+    return Number(p.lv) >= 1 && Number(p.due) > 0 && Number(p.due) <= nowSec;
+  }
+
+  function formatLevelText(p) {
+    const safe = p || { lv: 0, rep: 0 };
+    if (srs && typeof srs.formatLevelBadge === "function") {
+      return srs.formatLevelBadge(safe);
+    }
+    if (srs && typeof srs.getLevelLabel === "function") {
+      return srs.getLevelLabel(safe);
+    }
+    return "Lv" + (Number(safe.lv) || 0);
+  }
+
+  function formatIntervalText(days) {
+    if (srs && typeof srs.formatIntervalShort === "function") {
+      return srs.formatIntervalShort(days);
+    }
+    const d = Number(days) || 0;
+    if (d <= 0) return "ngay";
+    if (d < 1) return Math.max(1, Math.round(d * 24)) + "g";
+    return d + " ngày";
+  }
+
+  function getStatsOptions(nowSec) {
+    const allDecks = App.data.getAllDecks();
+    const loadedCardsMap =
+      App.lobby && typeof App.lobby.getLoadedCardsMap === "function"
+        ? App.lobby.getLoadedCardsMap()
+        : undefined;
+    return { nowSec, allDecks, loadedCardsMap };
+  }
+
+  function computeDeckStats(deck, progByDeck, statsOpts) {
+    if (!srs || typeof srs.computeDeckStatsFromMeta !== "function") {
+      return { due: 0, total: 0, tracked: 0 };
+    }
+    return srs.computeDeckStatsFromMeta(deck, progByDeck, statsOpts);
+  }
 
   function getEls() {
     return {
@@ -114,7 +180,9 @@
     const settings = App.storage.getState().settings;
     if (!settings.autoPlayAudio) return;
 
-    const delay = Math.round(utils.clamp(settings.autoPlayDelayMs || 0, 0, 10000));
+    const delay = Math.round(
+      utils.clamp(settings.autoPlayDelayMs || 0, 0, 10000)
+    );
     if (delay <= 0) {
       speakCurrentPrompt(forceJapanese);
       return;
@@ -127,7 +195,9 @@
     state.autoPlayTimer = setTimeout(() => {
       state.autoPlayTimer = null;
       if (!state.active) return;
-      if (state.index !== expectedIdx || state.queue[state.index] !== expectedItem) return;
+      if (state.index !== expectedIdx || state.queue[state.index] !== expectedItem) {
+        return;
+      }
       if (state.answered !== expectedAnswered) return;
       if (ui.getTopOpenModal()) return;
       speakCurrentPrompt(forceJapanese);
@@ -197,8 +267,14 @@
     const pool = primaryCards.slice();
     if (pool.length < 12) {
       App.data.getAllDecks().forEach((d) => {
-        if (Array.isArray(d.cards) && d.cards.length > 0) {
-          pool.push.apply(pool, d.cards);
+        const cached =
+          Array.isArray(d.cards) && d.cards.length > 0
+            ? d.cards
+            : typeof App.data.getCachedDeckCards === "function"
+            ? App.data.getCachedDeckCards(d.id)
+            : null;
+        if (Array.isArray(cached) && cached.length > 0) {
+          pool.push.apply(pool, cached);
         }
       });
     }
@@ -207,9 +283,7 @@
 
   function ensureDistractorPool(basePool) {
     if (basePool.length >= 6) return Promise.resolve(basePool);
-    const fallbackDeck = App.data
-      .getAllDecks()
-      .find((d) => d.count >= 12);
+    const fallbackDeck = App.data.getAllDecks().find((d) => d.count >= 12);
     if (!fallbackDeck) return Promise.resolve(basePool);
     return App.data
       .loadDeckCards(fallbackDeck.id, false)
@@ -220,6 +294,8 @@
   function buildOptions(item) {
     const dir = item.direction;
     const targetCard = item.card;
+    const targetCk = cleanDeckKey(targetCard.deckId);
+
     const toOption = (card, isCorrect) => {
       if (dir === "vi_to_ja") {
         return {
@@ -247,7 +323,9 @@
     for (let i = 0; i < candidates.length && distractors.length < 3; i++) {
       const c = candidates[i];
       if (!c) continue;
-      if (c.deckId === targetCard.deckId && c.key === targetCard.key) continue;
+      if (cleanDeckKey(c.deckId) === targetCk && c.key === targetCard.key) {
+        continue;
+      }
       const opt = toOption(c, false);
       const k = keyOf(opt);
       if (!opt.text || usedKeys.has(k)) continue;
@@ -255,7 +333,6 @@
       distractors.push(opt);
     }
 
-    // Du phong neu toan bo thu vien qua it tu
     while (distractors.length < 3) {
       distractors.push({
         text: "—",
@@ -270,17 +347,20 @@
 
   function loadCrossDeckDueCards(excludeDeckId, limit, nowSec) {
     if (limit <= 0) return Promise.resolve([]);
+    const excludeCk = cleanDeckKey(excludeDeckId);
     const targetDeck = App.data.getDeckById(excludeDeckId);
-    const targetFolder = targetDeck ? utils.normalizePath(targetDeck.groupPath || "") : "";
+    const targetFolder = targetDeck
+      ? utils.normalizePath(targetDeck.groupPath || "")
+      : "";
     const progByDeck = App.storage.getState().progress || {};
+    const statsOpts = getStatsOptions(nowSec);
 
-    const candidates = App.data
-      .getAllDecks()
-      .filter((d) => d.id !== excludeDeckId)
+    const candidates = statsOpts.allDecks
+      .filter((d) => cleanDeckKey(d.id) !== excludeCk)
       .map((d) => ({
         deck: d,
         sameFolder: utils.normalizePath(d.groupPath || "") === targetFolder,
-        stats: srs.computeDeckStatsFromMeta(d, progByDeck, nowSec),
+        stats: computeDeckStats(d, progByDeck, statsOpts),
       }))
       .filter((x) => x.stats.due > 0)
       .sort((a, b) => {
@@ -303,7 +383,7 @@
           const deckName = deck ? deck.name : res.deckId;
           (res.cards || []).forEach((card) => {
             const p = App.data.getCardProgress(res.deckId, card);
-            if (srs.isCardDue(p, nowSec)) {
+            if (isDueCard(p, nowSec)) {
               duePool.push({
                 deckId: res.deckId,
                 deckName,
@@ -322,7 +402,9 @@
 
   function flushSyncIfDirty() {
     const st = App.storage.getState();
-    const hasDirty = Object.keys(st.dirtyDecks || {}).some((k) => st.dirtyDecks[k]);
+    const hasDirty = Object.keys(st.dirtyDecks || {}).some(
+      (k) => st.dirtyDecks[k]
+    );
     if (hasDirty && App.storage.getEffectiveSyncUrl()) {
       App.data.syncNow({ full: false }).catch(() => {});
     }
@@ -360,11 +442,11 @@
     });
   }
 
-  /* ==================== KHOI TAO PHIEN HOC ==================== */
+  /* ==================== KHỞI TẠO PHIÊN HỌC ==================== */
 
   function startDeck(deckId, opts) {
-    const options = opts || {};
-    const mode = options.mode || "smart";
+    const options = opts && typeof opts === "object" ? opts : {};
+    const mode = options.mode || (options.onlyDue ? "due" : "smart");
     const deck = App.data.getDeckById(deckId);
     if (!deck) {
       ui.toast("Không tìm thấy bài học.", "error");
@@ -377,7 +459,9 @@
     const st = App.storage.getState();
     const shuffleNew = st.settings.shuffleOptions !== false;
     const crossLimit =
-      mode === "smart" ? Math.max(0, Math.min(10, Number(st.settings.crossCount) || 0)) : 0;
+      mode === "smart"
+        ? Math.max(0, Math.min(10, Number(st.settings.crossCount) || 0))
+        : 0;
 
     Promise.all([
       App.data.loadDeckCards(deck.id, false),
@@ -397,10 +481,20 @@
           const p = App.data.getCardProgress(deck.id, card);
           if (p.lv <= 0) {
             fresh.push({ deckId: deck.id, deckName: deck.name, card, due: 0 });
-          } else if (srs.isCardDue(p, nowSec)) {
-            due.push({ deckId: deck.id, deckName: deck.name, card, due: p.due });
+          } else if (isDueCard(p, nowSec)) {
+            due.push({
+              deckId: deck.id,
+              deckName: deck.name,
+              card,
+              due: p.due,
+            });
           } else {
-            learnedNotDue.push({ deckId: deck.id, deckName: deck.name, card, due: p.due });
+            learnedNotDue.push({
+              deckId: deck.id,
+              deckName: deck.name,
+              card,
+              due: p.due,
+            });
           }
         });
 
@@ -420,7 +514,6 @@
           chosen = due.concat(freshList, learnedNotDue);
           title = deck.name + " • Toàn bài";
         } else {
-          // smart: uu tien den han + them tu moi; neu het ca 2 thi cho on lai tu da hoc
           chosen = due.concat(freshList);
           if (chosen.length === 0) {
             chosen = learnedNotDue;
@@ -438,7 +531,11 @@
         const pool = buildPoolFromLoadedDecks(
           cards.concat(crossItems.map((it) => it.card))
         );
-        launchSession(chosen, pool, title, { type: "deck", deckId: deck.id, mode });
+        launchSession(chosen, pool, title, {
+          type: "deck",
+          deckId: deck.id,
+          mode,
+        });
       })
       .catch((err) => {
         ui.toast("Lỗi tải bài học: " + (err.message || err), "error");
@@ -448,10 +545,23 @@
       });
   }
 
-  function startFolder(folderPath, opts) {
-    const options = opts || {};
-    const mode = options.mode || "smart";
-    const decks = App.data.getDecksInFolderTree(folderPath);
+  // Hỗ trợ cả startFolder(path, { mode, onlyDue }) lẫn startFolder(path, decks[], { onlyDue }) từ js05
+  function startFolder(folderPath, optsOrDecks, extraOpts) {
+    let explicitDecks = null;
+    let options = {};
+    if (Array.isArray(optsOrDecks)) {
+      explicitDecks = optsOrDecks;
+      options = extraOpts && typeof extraOpts === "object" ? extraOpts : {};
+    } else if (optsOrDecks && typeof optsOrDecks === "object") {
+      options = optsOrDecks;
+    }
+
+    const mode = options.mode || (options.onlyDue ? "due" : "smart");
+    const decks =
+      explicitDecks && explicitDecks.length > 0
+        ? explicitDecks
+        : App.data.getDecksInFolderTree(folderPath);
+
     if (decks.length === 0) {
       ui.toast("Thư mục này chưa có bài học nào.", "info");
       return;
@@ -481,10 +591,15 @@
             const p = App.data.getCardProgress(res.deckId, card);
             if (p.lv <= 0) {
               fresh.push({ deckId: res.deckId, deckName, card, due: 0 });
-            } else if (srs.isCardDue(p, nowSec)) {
+            } else if (isDueCard(p, nowSec)) {
               due.push({ deckId: res.deckId, deckName, card, due: p.due });
             } else {
-              learnedNotDue.push({ deckId: res.deckId, deckName, card, due: p.due });
+              learnedNotDue.push({
+                deckId: res.deckId,
+                deckName,
+                card,
+                due: p.due,
+              });
             }
           });
         });
@@ -518,9 +633,11 @@
   function startGlobalDue() {
     const nowSec = utils.nowSec();
     const progByDeck = App.storage.getState().progress || {};
-    const dueDecks = App.data
-      .getAllDecks()
-      .filter((d) => srs.computeDeckStatsFromMeta(d, progByDeck, nowSec).due > 0);
+    const statsOpts = getStatsOptions(nowSec);
+
+    const dueDecks = statsOpts.allDecks.filter(
+      (d) => computeDeckStats(d, progByDeck, statsOpts).due > 0
+    );
 
     if (dueDecks.length === 0) {
       ui.toast("Hiện không có từ nào đến hạn ôn.", "info");
@@ -543,7 +660,7 @@
           (res.cards || []).forEach((card) => {
             allCards.push(card);
             const p = App.data.getCardProgress(res.deckId, card);
-            if (srs.isCardDue(p, nowSec)) {
+            if (isDueCard(p, nowSec)) {
               due.push({ deckId: res.deckId, deckName, card, due: p.due });
             }
           });
@@ -565,24 +682,43 @@
       });
   }
 
-  function startCustomItems(items, title) {
-    if (!items || items.length === 0) {
+  function startCustomItems(items, titleOrOpts) {
+    const title =
+      typeof titleOrOpts === "string"
+        ? titleOrOpts
+        : (titleOrOpts && titleOrOpts.title) || "Ôn tùy chọn";
+
+    const normalized = (items || [])
+      .filter((it) => it && it.card)
+      .map((it) => {
+        const deckId = it.deckId || it.card.deckId || "";
+        const deck = deckId ? App.data.getDeckById(deckId) : null;
+        return {
+          deckId,
+          deckName: it.deckName || (deck ? deck.name : deckId),
+          card: it.card,
+          isCrossDeck: Boolean(it.isCrossDeck),
+        };
+      });
+
+    if (normalized.length === 0) {
       ui.toast("Danh sách đang trống.", "info");
       return;
     }
-    const pool = buildPoolFromLoadedDecks(items.map((it) => it.card));
+
+    const pool = buildPoolFromLoadedDecks(normalized.map((it) => it.card));
     const list = App.storage.getState().settings.shuffleOptions
-      ? shuffleArray(items)
-      : items.slice();
+      ? shuffleArray(normalized)
+      : normalized.slice();
     const limit = resolveSessionLimit(list.length);
-    launchSession(list.slice(0, limit), pool, title || "Ôn tùy chọn", {
+    launchSession(list.slice(0, limit), pool, title, {
       type: "custom",
-      items,
+      items: normalized,
       title,
     });
   }
 
-  /* ==================== HIEN THI CAU HOI & XU LY TRA LOI ==================== */
+  /* ==================== HIỂN THỊ CÂU HỎI & XỬ LÝ TRẢ LỜI ==================== */
 
   function getQuestionTextAndLang(item) {
     if (item.direction === "vi_to_ja") {
@@ -596,7 +732,8 @@
     return {
       main: item.card.displayMain || item.card.front,
       sub: item.card.displaySub || "",
-      speakText: item.card.speechText || item.card.displayMain || item.card.front,
+      speakText:
+        item.card.speechText || item.card.displayMain || item.card.front,
       lang: "ja-JP",
     };
   }
@@ -606,11 +743,14 @@
     if (!item) return;
     const els = getEls();
     if (forceJapanese || state.answered) {
-      App.audio.speak(item.card.speechText || item.card.displayMain, {
-        lang: "ja-JP",
-        button: els.btnSpeak,
-        silentFail: true,
-      });
+      App.audio.speak(
+        item.card.speechText || item.card.displayMain || item.card.front,
+        {
+          lang: "ja-JP",
+          button: els.btnSpeak,
+          silentFail: true,
+        }
+      );
       return;
     }
     const q = getQuestionTextAndLang(item);
@@ -707,7 +847,6 @@
       els.qSub.textContent = q.sub;
       els.qSub.classList.toggle("hidden", !q.sub);
     }
-    // Luon xoa & an phan dap an chi tiet tren banner dropdown (ca dung & sai)
     if (els.bannerDetail) {
       els.bannerDetail.textContent = "";
       els.bannerDetail.classList.add("hidden");
@@ -719,7 +858,9 @@
       els.counterEl.textContent = state.index + 1 + " / " + state.queue.length;
     }
     if (els.progressFill) {
-      const pct = Math.round((state.index / Math.max(1, state.queue.length)) * 100);
+      const pct = Math.round(
+        (state.index / Math.max(1, state.queue.length)) * 100
+      );
       els.progressFill.style.width = pct + "%";
     }
   }
@@ -754,8 +895,8 @@
         : "";
     }
     if (els.badgeLevel) {
-      els.badgeLevel.textContent = srs.getLevelLabel(prog);
-      els.badgeLevel.className = "lv-badge lv-" + prog.lv;
+      els.badgeLevel.textContent = formatLevelText(prog);
+      els.badgeLevel.className = "lv-badge lv-" + (prog.lv || 0);
     }
 
     if (els.banner) {
@@ -788,7 +929,6 @@
     const item = state.queue[state.index];
     if (!item) return;
 
-    // Neu da tra loi va nguoi dung cham vao dap an dung -> chuyen the ngay
     if (state.answered) {
       const chosen = state.currentOptions[optIdx];
       if (chosen && chosen.isCorrect) {
@@ -810,14 +950,21 @@
     App.data.setCardProgress(item.deckId, item.card, nextProg);
 
     state.answered = true;
-    state.lastResult = { isCorrect, chosenIdx: optIdx, correctIdx, prevProg, nextProg };
+    state.lastResult = {
+      isCorrect,
+      chosenIdx: optIdx,
+      correctIdx,
+      prevProg,
+      nextProg,
+    };
 
     if (isCorrect) {
       state.stats.correct += 1;
     } else {
       state.stats.wrong += 1;
+      const itemCk = cleanDeckKey(item.deckId);
       const alreadyInWrong = state.stats.wrongItems.some(
-        (w) => w.deckId === item.deckId && w.card.key === item.card.key
+        (w) => cleanDeckKey(w.deckId) === itemCk && w.card.key === item.card.key
       );
       if (!alreadyInWrong) {
         state.stats.wrongItems.push({
@@ -826,7 +973,6 @@
           card: item.card,
         });
       }
-      // Xep the tra loi sai xuong cuoi vong hien tai de lam lai
       state.queue.push({
         deckId: item.deckId,
         deckName: item.deckName,
@@ -839,25 +985,26 @@
     }
 
     if (els.badgeLevel) {
-      els.badgeLevel.textContent = srs.getLevelLabel(nextProg);
-      els.badgeLevel.className = "lv-badge lv-" + nextProg.lv;
+      els.badgeLevel.textContent = formatLevelText(nextProg);
+      els.badgeLevel.className = "lv-badge lv-" + (nextProg.lv || 0);
     }
 
     if (els.optionsWrap) {
-      Array.from(els.optionsWrap.querySelectorAll(".quiz-opt")).forEach((btn, i) => {
-        btn.classList.add("is-answered");
-        if (i === correctIdx) {
-          btn.classList.add("is-correct");
-          btn.setAttribute("title", "Chạm để sang thẻ tiếp theo");
-        } else if (i === optIdx && !isCorrect) {
-          btn.classList.add("is-wrong");
-        } else {
-          btn.classList.add("is-dim");
+      Array.from(els.optionsWrap.querySelectorAll(".quiz-opt")).forEach(
+        (btn, i) => {
+          btn.classList.add("is-answered");
+          if (i === correctIdx) {
+            btn.classList.add("is-correct");
+            btn.setAttribute("title", "Chạm để sang thẻ tiếp theo");
+          } else if (i === optIdx && !isCorrect) {
+            btn.classList.add("is-wrong");
+          } else {
+            btn.classList.add("is-dim");
+          }
         }
-      });
+      );
     }
 
-    // Banner toi gian 1 dong: chi hien level chuyen + thoi gian on tap tiep theo, khong hien dap an
     if (els.banner) {
       els.banner.classList.remove("hidden", "is-correct", "is-wrong");
       els.banner.classList.add(isCorrect ? "is-correct" : "is-wrong");
@@ -875,24 +1022,22 @@
     }
     if (els.bannerSrs) {
       const transitionText =
-        srs.getLevelLabel(prevProg) +
+        formatLevelText(prevProg) +
         " → " +
-        srs.getLevelLabel(nextProg) +
+        formatLevelText(nextProg) +
         " • Sau " +
-        srs.formatIntervalShort(nextProg.interval);
+        formatIntervalText(nextProg.interval);
       els.bannerSrs.textContent = isCorrect
         ? transitionText
         : transitionText + " • Cuối vòng";
     }
     renderQuestionTextOnly();
 
-    // Khi hoi Viet -> Nhat, tra loi xong doc tu tieng Nhat de nho phat am
     const settings = App.storage.getState().settings;
     if (settings.autoPlayAudio && item.direction === "vi_to_ja") {
       speakCurrentPrompt(true);
     }
 
-    // Tu dong qua the chi khi tra loi dung (sai giu banner de xem dap an xanh o luoi duoi)
     if (isCorrect && settings.autoNext) {
       clearAutoNext();
       const delay = utils.clamp(settings.autoNextDelayMs || 900, 300, 4000);
@@ -936,7 +1081,10 @@
     if (els.sumWrong) els.sumWrong.textContent = String(state.stats.wrong);
 
     if (els.btnRetryWrong) {
-      els.btnRetryWrong.classList.toggle("hidden", state.stats.wrongItems.length === 0);
+      els.btnRetryWrong.classList.toggle(
+        "hidden",
+        state.stats.wrongItems.length === 0
+      );
       els.btnRetryWrong.textContent =
         "Học lại từ sai (" + state.stats.wrongItems.length + ")";
     }
@@ -954,7 +1102,7 @@
               '">' +
               '<div class="sum-wrong-text">' +
               "<strong>" +
-              ui.escapeHtml(it.card.displayMain) +
+              ui.escapeHtml(it.card.displayMain || it.card.front) +
               "</strong>" +
               (it.card.displaySub
                 ? " <span>" + ui.escapeHtml(it.card.displaySub) + "</span>"
@@ -1031,13 +1179,14 @@
       return;
     }
     if (o.type === "deck") startDeck(o.deckId, { mode: o.mode || "smart" });
-    else if (o.type === "folder") startFolder(o.folderPath, { mode: o.mode || "smart" });
-    else if (o.type === "global") startGlobalDue();
+    else if (o.type === "folder") {
+      startFolder(o.folderPath, { mode: o.mode || "smart" });
+    } else if (o.type === "global") startGlobalDue();
     else if (o.type === "custom") startCustomItems(o.items, o.title);
     else exitQuiz();
   }
 
-  /* ==================== AN GIU PHONG TO DONG PHU ==================== */
+  /* ==================== ẤN GIỮ PHÓNG TO ==================== */
 
   function bindHoldZoom(targetEl, getZoomTexts) {
     if (!targetEl) return;
@@ -1103,7 +1252,11 @@
     }
     if (key === "Escape") {
       ev.preventDefault();
-      exitQuiz();
+      if (state.zoomActive) {
+        hideZoomOverlay();
+      } else {
+        exitQuiz();
+      }
     }
   }
 
@@ -1121,8 +1274,12 @@
         ui.openModal("settings-modal");
       });
     }
-    if (els.btnBannerEdit) els.btnBannerEdit.addEventListener("click", openEditCurrentCard);
-    if (els.btnBannerNext) els.btnBannerNext.addEventListener("click", nextQuestion);
+    if (els.btnBannerEdit) {
+      els.btnBannerEdit.addEventListener("click", openEditCurrentCard);
+    }
+    if (els.btnBannerNext) {
+      els.btnBannerNext.addEventListener("click", nextQuestion);
+    }
     if (els.btnSpeak) {
       els.btnSpeak.addEventListener("click", () => {
         clearAutoPlay();
@@ -1131,7 +1288,6 @@
       });
     }
     if (els.optionsWrap) {
-      // An giu 360ms tren dap an co dong phu de phong to / thu nho (khong bam nham dap an)
       els.optionsWrap.addEventListener("pointerdown", (ev) => {
         if (ev.pointerType === "mouse" && ev.button !== 0) return;
         const btn = ev.target.closest(".quiz-opt.has-note");
@@ -1209,7 +1365,10 @@
         const act = btn.getAttribute("data-sum-action");
         if (act === "speak") {
           App.audio.unlockAudio();
-          App.audio.speak(it.card.speechText, { lang: "ja-JP", button: btn });
+          App.audio.speak(
+            it.card.speechText || it.card.displayMain || it.card.front,
+            { lang: "ja-JP", button: btn }
+          );
         } else if (act === "edit") {
           App.edit.openEditModal(it.deckId, it.card, () => {
             showSummary();
@@ -1247,8 +1406,13 @@
     init,
     startDeck,
     startFolder,
+    startFolderDue: (folderPath, decks) =>
+      startFolder(folderPath, decks, { mode: "due", onlyDue: true }),
     startGlobalDue,
     startCustomItems,
+    startFiltered: startCustomItems,
+    startCards: startCustomItems,
+    startCustom: startCustomItems,
     exit: exitQuiz,
     isActive: () => state.active,
   };

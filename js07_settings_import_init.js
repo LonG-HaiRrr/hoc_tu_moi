@@ -1,12 +1,10 @@
 /*
  * js07_settings_import_init.js
- * - Khoi dong toan bo ung dung & tu dong dong bo an toan (startup / online / visibilitychange)
- * - Giu dung ty le favicon 1:1 (logo.png -> fallback logo_trangchu.png)
- * - Dieu khien #settings-modal (che do hoi, thu nho dong phu 2+, SRS/Quiz, TTS, do tre tu phat am 0-10s,
- *   4 thanh co chu, doi font & in dam dong 1/2, Google Sheets, backup/reset)
- * - Dieu khien #import-modal (chon 1 file .json/.txt/.csv/.tsv + keo-tha, radio phan cach tu/the + o Khac,
- *   tu nhan dien Quizlet/Tab/CSV/TSV/JSON, xem truoc truc tiep, Hoc thu khong luu, Luu file + tai .json)
- * - Phim tat Escape dong modal tren cung
+ * - Khởi động toàn bộ ứng dụng & tự động đồng bộ an toàn (startup / online / visibilitychange)
+ * - Giữ đúng tỷ lệ favicon 1:1 (logo.png -> fallback logo_trangchu.png)
+ * - Điều khiển #settings-modal và #import-modal
+ * - Bọc an toàn gọi App.lobby.updateSyncBadge / App.progress.refresh / App.srs.emptyEntry
+ * - Cách ly hoàn toàn tiến độ khi bấm "Học thử" (kèm đồng bộ trường kana/kanji/cardKey)
  */
 (function () {
   "use strict";
@@ -27,7 +25,70 @@
   };
 
   function stripBom(raw) {
-    return String(raw === null || raw === undefined ? "" : raw).replace(/^\uFEFF/, "");
+    return String(raw === null || raw === undefined ? "" : raw).replace(
+      /^\uFEFF/,
+      ""
+    );
+  }
+
+  function makeEmptySrsEntry() {
+    if (App.srs) {
+      if (typeof App.srs.emptyEntry === "function") return App.srs.emptyEntry();
+      if (typeof App.srs.makeEmptyEntry === "function") {
+        return App.srs.makeEmptyEntry();
+      }
+    }
+    return {
+      lv: 0,
+      rep: 0,
+      interval: 0,
+      due: 0,
+      lastRev: 0,
+      ease: 2.5,
+      hard: false,
+      lapses: 0,
+      okCount: 0,
+      wrongCount: 0,
+    };
+  }
+
+  function safeSrsEntry(entry) {
+    if (App.srs && typeof App.srs.safeEntry === "function") {
+      return App.srs.safeEntry(entry);
+    }
+    if (App.normalize && typeof App.normalize.normalizeCardEntry === "function") {
+      return App.normalize.normalizeCardEntry(entry) || makeEmptySrsEntry();
+    }
+    return makeEmptySrsEntry();
+  }
+
+  function refreshProgressUi() {
+    if (!App.progress) return;
+    if (typeof App.progress.render === "function") {
+      App.progress.render();
+    } else if (typeof App.progress.refresh === "function") {
+      App.progress.refresh();
+    }
+  }
+
+  function updateHeaderSyncBadge() {
+    if (App.lobby && typeof App.lobby.updateSyncBadge === "function") {
+      App.lobby.updateSyncBadge();
+    }
+    const st = App.storage.getState();
+    const effUrl = App.storage.getEffectiveSyncUrl();
+    const dots = document.querySelectorAll(".sync-dot");
+    let cls = "dot-offline";
+    if (effUrl) {
+      if (st.lastSyncStatus === "syncing") cls = "dot-syncing";
+      else if (st.lastSyncStatus === "error") cls = "dot-error";
+      else if (st.lastSyncStatus === "ok") cls = "dot-ok";
+      else cls = "dot-ok";
+    }
+    dots.forEach((dot) => {
+      dot.classList.remove("dot-ok", "dot-error", "dot-syncing", "dot-offline");
+      dot.classList.add(cls);
+    });
   }
 
   function formatAutoPlayDelay(ms) {
@@ -45,7 +106,7 @@
     selectEl.value = ok ? wanted : fallback;
   }
 
-  /* ==================== TUY CHON GIAO DIEN & FAVICON ==================== */
+  /* ==================== TÙY CHỌN GIAO DIỆN & FAVICON ==================== */
 
   function readCollapseNotesPref() {
     try {
@@ -58,7 +119,9 @@
   function applyCollapseNotesPref(isOn) {
     const quizScreen = document.getElementById("screen-quiz");
     const chk = document.getElementById("ui-collapse-notes");
-    if (quizScreen) quizScreen.classList.toggle("collapse-meanings", Boolean(isOn));
+    if (quizScreen) {
+      quizScreen.classList.toggle("collapse-meanings", Boolean(isOn));
+    }
     if (chk) chk.checked = Boolean(isOn);
   }
 
@@ -111,7 +174,7 @@
     });
   }
 
-  /* ==================== CACH LY DU LIEU KHI "HOC THU" ==================== */
+  /* ==================== CÁCH LY DỮ LIỆU KHI "HỌC THỬ" ==================== */
 
   function installTrialProgressGuard() {
     if (!App.data || App.data._trialGuardInstalled) return;
@@ -131,8 +194,8 @@
             ? cardOrKey.key
             : "";
         const map = _trialProgress.get(deckId);
-        if (!key || !map || !map[key]) return App.srs.emptyEntry();
-        return App.srs.safeEntry(map[key]);
+        if (!key || !map || !map[key]) return makeEmptySrsEntry();
+        return safeSrsEntry(map[key]);
       }
       return origGet.call(this, deckId, cardOrKey);
     };
@@ -145,13 +208,14 @@
             : cardOrKey && cardOrKey.key
             ? cardOrKey.key
             : "";
-        if (!key) return App.srs.emptyEntry();
+        if (!key) return makeEmptySrsEntry();
         let map = _trialProgress.get(deckId);
         if (!map) {
           map = {};
           _trialProgress.set(deckId, map);
         }
-        const clean = App.normalize.normalizeCardEntry(entry) || App.srs.emptyEntry();
+        const clean =
+          App.normalize.normalizeCardEntry(entry) || makeEmptySrsEntry();
         map[key] = clean;
         return clean;
       }
@@ -173,6 +237,8 @@
         card.back = b;
         card.displayMain = lines[0] || f;
         card.displaySub = lines.slice(1).join(" • ");
+        card.kana = card.displayMain;
+        card.kanji = card.displaySub;
         card.speechText = card.displayMain || f;
         card.isEdited = true;
         return Promise.resolve({ rec: null, synced: false, trial: true });
@@ -191,6 +257,8 @@
         card.back = String(card.origBack || "");
         card.displayMain = lines[0] || origF;
         card.displaySub = lines.slice(1).join(" • ");
+        card.kana = card.displayMain;
+        card.kanji = card.displaySub;
         card.speechText = card.displayMain || origF;
         card.isEdited = false;
         return Promise.resolve({ synced: false, trial: true });
@@ -199,7 +267,7 @@
     };
   }
 
-  /* ==================== PHAN TICH DU LIEU NHAP ==================== */
+  /* ==================== PHÂN TÍCH DỮ LIỆU NHẬP ==================== */
 
   function parseJsonDeckCards(rawText) {
     const parsed = JSON.parse(stripBom(rawText));
@@ -234,7 +302,9 @@
       if ("hira_kata" in item) {
         const hira = utils.normalizeText(item.hira_kata || "");
         f = extraKanji ? (hira ? hira + "\n" + extraKanji : extraKanji) : hira;
-        b = utils.normalizeText(item.meaning || item.definition || item.back || "");
+        b = utils.normalizeText(
+          item.meaning || item.definition || item.back || ""
+        );
       } else if (
         "hiragana" in item ||
         ("kanji" in item &&
@@ -242,7 +312,9 @@
       ) {
         const hira = utils.normalizeText(item.hiragana || "");
         f = extraKanji ? (hira ? hira + "\n" + extraKanji : extraKanji) : hira;
-        b = utils.normalizeText(item.meaning || item.definition || item.back || "");
+        b = utils.normalizeText(
+          item.meaning || item.definition || item.back || ""
+        );
       } else if ("front" in item || "back" in item) {
         f = utils.normalizeText(item.front || "");
         b = utils.normalizeText(item.back || "");
@@ -266,8 +338,15 @@
         b = utils.normalizeText(item.vi || "");
         if (extraKanji && f && !f.includes("\n")) f = f + "\n" + extraKanji;
       } else {
-        // Du phong khop js03_data_sync.js: lay 2 truong chuoi dau tien khong phai metadata
-        const skipKeys = ["id", "key", "card_key", "note", "tag", "example", "hint"];
+        const skipKeys = [
+          "id",
+          "key",
+          "card_key",
+          "note",
+          "tag",
+          "example",
+          "hint",
+        ];
         const strKeys = Object.keys(item).filter(
           (k) => !skipKeys.includes(k) && typeof item[k] === "string"
         );
@@ -363,7 +442,6 @@
               error: "File JSON lỗi cú pháp.",
             };
           }
-          // Tiep tuc tach theo ky tu phan cach (vd: the bat dau bang [えきに]...)
         }
       }
 
@@ -393,9 +471,17 @@
     const formatMode = modeOrOpts || "auto";
     if (formatMode === "json") {
       try {
-        return { cards: parseJsonDeckCards(trimmed), detected: "JSON", error: "" };
+        return {
+          cards: parseJsonDeckCards(trimmed),
+          detected: "JSON",
+          error: "",
+        };
       } catch (_err) {
-        return { cards: [], detected: "JSON lỗi cú pháp", error: "JSON lỗi cú pháp." };
+        return {
+          cards: [],
+          detected: "JSON lỗi cú pháp",
+          error: "JSON lỗi cú pháp.",
+        };
       }
     }
 
@@ -415,7 +501,11 @@
     }
 
     if (formatMode === "knowt") {
-      return { cards: parseKnowtText(text), detected: "Knowt (Tab / ký hiệu)", error: "" };
+      return {
+        cards: parseKnowtText(text),
+        detected: "Knowt (Tab / ký hiệu)",
+        error: "",
+      };
     }
 
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
@@ -425,7 +515,7 @@
           return { cards: jsonCards, detected: "JSON", error: "" };
         }
       } catch (_err) {
-        // Tiep tuc thu dinh dang van ban
+        // Tiếp tục thử định dạng văn bản
       }
     }
     if (trimmed.includes("++") && trimmed.includes("**")) {
@@ -437,8 +527,15 @@
     }
     const nonEmptyLines = trimmed.split("\n").filter((l) => l.trim().length > 0);
     const tabLineCount = nonEmptyLines.filter((l) => l.includes("\t")).length;
-    if (tabLineCount > 0 && tabLineCount >= Math.ceil(nonEmptyLines.length * 0.5)) {
-      return { cards: parseKnowtText(text), detected: "Knowt (Tab)", error: "" };
+    if (
+      tabLineCount > 0 &&
+      tabLineCount >= Math.ceil(nonEmptyLines.length * 0.5)
+    ) {
+      return {
+        cards: parseKnowtText(text),
+        detected: "Knowt (Tab)",
+        error: "",
+      };
     }
     if (trimmed.includes("++")) {
       return {
@@ -450,7 +547,7 @@
     return { cards: parseKnowtText(text), detected: "Knowt / Tab", error: "" };
   }
 
-  /* ==================== CAI DAT (#settings-modal) ==================== */
+  /* ==================== CÀI ĐẶT (#settings-modal) ==================== */
 
   function getSettingsEls() {
     return {
@@ -502,6 +599,7 @@
   }
 
   function updateSyncStatusInModal() {
+    updateHeaderSyncBadge();
     const els = getSettingsEls();
     if (!els.syncStatusText) return;
     const st = App.storage.getState();
@@ -543,10 +641,14 @@
     if (els.collapseNotes) els.collapseNotes.checked = readCollapseNotesPref();
     if (els.crossCount) els.crossCount.value = String(s.crossCount);
     if (els.crossCountVal) els.crossCountVal.textContent = String(s.crossCount);
-    if (els.shuffleOptions) els.shuffleOptions.checked = Boolean(s.shuffleOptions);
+    if (els.shuffleOptions) {
+      els.shuffleOptions.checked = Boolean(s.shuffleOptions);
+    }
     if (els.autoPlay) els.autoPlay.checked = Boolean(s.autoPlayAudio);
 
-    const autoPlayDelayMs = Math.round(utils.clamp(s.autoPlayDelayMs || 0, 0, 10000));
+    const autoPlayDelayMs = Math.round(
+      utils.clamp(s.autoPlayDelayMs || 0, 0, 10000)
+    );
     if (els.autoPlayDelay) els.autoPlayDelay.value = String(autoPlayDelayMs);
     if (els.autoPlayDelayVal) {
       els.autoPlayDelayVal.textContent = formatAutoPlayDelay(autoPlayDelayMs);
@@ -555,7 +657,8 @@
     if (els.autoNext) els.autoNext.checked = Boolean(s.autoNext);
     if (els.autoNextDelay) els.autoNextDelay.value = String(s.autoNextDelayMs);
     if (els.autoNextDelayVal) {
-      els.autoNextDelayVal.textContent = (s.autoNextDelayMs / 1000).toFixed(2) + "s";
+      els.autoNextDelayVal.textContent =
+        (s.autoNextDelayMs / 1000).toFixed(2) + "s";
     }
     if (els.ttsRate) els.ttsRate.value = String(s.ttsRate);
     if (els.ttsRateVal) els.ttsRateVal.textContent = s.ttsRate.toFixed(2) + "x";
@@ -573,7 +676,8 @@
     setSelectSafe(els.fontQMain, s.fontQMain, "system");
     setSelectSafe(els.fontQSub, s.fontQSub, "system");
     if (els.boldQMain) {
-      els.boldQMain.checked = s.boldQMain !== undefined ? Boolean(s.boldQMain) : true;
+      els.boldQMain.checked =
+        s.boldQMain !== undefined ? Boolean(s.boldQMain) : true;
     }
     if (els.boldQSub) {
       els.boldQSub.checked = Boolean(s.boldQSub);
@@ -598,7 +702,6 @@
     if (els.syncToken) patch.syncToken = els.syncToken.value.trim();
     App.storage.updateSettings(patch);
     updateSyncStatusInModal();
-    if (App.lobby) App.lobby.updateSyncBadge();
     if (!silent) ui.toast("Đã lưu thông tin kết nối Google Sheets.", "ok");
   }
 
@@ -665,10 +768,12 @@
         });
         App.storage.saveState(merged);
         ui.applyFontSizes(merged.settings);
-        App.data.refreshAllLoadedEdits();
+        if (App.data && typeof App.data.refreshAllLoadedEdits === "function") {
+          App.data.refreshAllLoadedEdits();
+        }
         populateSettingsForm();
         if (App.lobby) App.lobby.render();
-        if (App.progress) App.progress.render();
+        refreshProgressUi();
         ui.toast("Đã gộp bản sao lưu thành công.", "ok");
       } catch (err) {
         ui.toast("Lỗi nhập sao lưu: " + (err.message || err), "error");
@@ -693,7 +798,10 @@
       });
     }
     els.modal.addEventListener("click", (ev) => {
-      if (ev.target === els.modal || ev.target.classList.contains("modal-backdrop")) {
+      if (
+        ev.target === els.modal ||
+        ev.target.classList.contains("modal-backdrop")
+      ) {
         saveSyncCredentialsFromInputs(true);
         close();
       }
@@ -716,7 +824,7 @@
         try {
           window.localStorage.setItem(COLLAPSE_NOTES_KEY, isOn ? "1" : "0");
         } catch (_err) {
-          // Bo qua neu trinh duyet chan localStorage
+          // Bỏ qua nếu trình duyệt chặn localStorage
         }
       });
     }
@@ -799,17 +907,23 @@
 
     if (els.fontQMain) {
       els.fontQMain.addEventListener("change", () => {
-        App.storage.updateSettings({ fontQMain: els.fontQMain.value || "system" });
+        App.storage.updateSettings({
+          fontQMain: els.fontQMain.value || "system",
+        });
       });
     }
     if (els.fontQSub) {
       els.fontQSub.addEventListener("change", () => {
-        App.storage.updateSettings({ fontQSub: els.fontQSub.value || "system" });
+        App.storage.updateSettings({
+          fontQSub: els.fontQSub.value || "system",
+        });
       });
     }
     if (els.boldQMain) {
       els.boldQMain.addEventListener("change", () => {
-        App.storage.updateSettings({ boldQMain: Boolean(els.boldQMain.checked) });
+        App.storage.updateSettings({
+          boldQMain: Boolean(els.boldQMain.checked),
+        });
       });
     }
     if (els.boldQSub) {
@@ -842,13 +956,19 @@
       });
     }
     if (els.syncUrl) {
-      els.syncUrl.addEventListener("blur", () => saveSyncCredentialsFromInputs(true));
+      els.syncUrl.addEventListener("blur", () =>
+        saveSyncCredentialsFromInputs(true)
+      );
     }
     if (els.syncToken) {
-      els.syncToken.addEventListener("blur", () => saveSyncCredentialsFromInputs(true));
+      els.syncToken.addEventListener("blur", () =>
+        saveSyncCredentialsFromInputs(true)
+      );
     }
     if (els.btnSyncSave) {
-      els.btnSyncSave.addEventListener("click", () => saveSyncCredentialsFromInputs(false));
+      els.btnSyncSave.addEventListener("click", () =>
+        saveSyncCredentialsFromInputs(false)
+      );
     }
     if (els.btnSyncPing) {
       els.btnSyncPing.addEventListener("click", () => {
@@ -883,7 +1003,9 @@
           .pullAllFromSheets({ full: true })
           .then((res) => {
             ui.toast(
-              "Đã kéo toàn bộ từ Sheets (cập nhật " + (res.changed || 0) + " thẻ).",
+              "Đã kéo toàn bộ từ Sheets (cập nhật " +
+                (res.changed || 0) +
+                " thẻ).",
               "ok"
             );
             if (App.lobby) App.lobby.render();
@@ -941,9 +1063,12 @@
           "Xóa toàn bộ tiến độ cục bộ trên trình duyệt này?\n(Dữ liệu trên Google Sheets sẽ KHÔNG bị xóa.)"
         );
         if (!ok) return;
-        App.storage.resetLocalProgress({ includeEdits: false, includeCustomDecks: false });
+        App.storage.resetLocalProgress({
+          includeEdits: false,
+          includeCustomDecks: false,
+        });
         if (App.lobby) App.lobby.render();
-        if (App.progress) App.progress.render();
+        refreshProgressUi();
         updateSyncStatusInModal();
         ui.toast("Đã đặt lại tiến độ trên trình duyệt.", "info");
       });
@@ -952,13 +1077,14 @@
     window.addEventListener("app:sync-status", updateSyncStatusInModal);
   }
 
-  /* ==================== NHAP DU LIEU (#import-modal) ==================== */
+  /* ==================== NHẬP DỮ LIỆU (#import-modal) ==================== */
 
   function getImportEls() {
     const modal = document.getElementById("import-modal");
     return {
       modal,
       fileBar: modal ? modal.querySelector(".import-file-bar") : null,
+      folderInput: modal ? modal.querySelector(".import-folder-input") : null,
       btnClose: document.getElementById("btn-close-import"),
       btnCancel: document.getElementById("btn-import-cancel"),
       btnTrial: document.getElementById("btn-import-trial"),
@@ -977,7 +1103,9 @@
   }
 
   function getRadioValue(groupName, fallback) {
-    const el = document.querySelector('input[name="' + groupName + '"]:checked');
+    const el = document.querySelector(
+      'input[name="' + groupName + '"]:checked'
+    );
     return el ? el.value : fallback;
   }
 
@@ -998,7 +1126,9 @@
     if (termMode === "comma") termSep = ",";
     else if (termMode === "quizlet_plus") termSep = "++";
     else if (termMode === "custom") {
-      termSep = unescapeCustomDelimiter(els.termCustom ? els.termCustom.value : "");
+      termSep = unescapeCustomDelimiter(
+        els.termCustom ? els.termCustom.value : ""
+      );
       if (!termSep) missingTerm = true;
     }
 
@@ -1007,7 +1137,9 @@
     if (cardMode === "semicolon") cardSep = ";";
     else if (cardMode === "quizlet_star") cardSep = "**";
     else if (cardMode === "custom") {
-      cardSep = unescapeCustomDelimiter(els.cardCustom ? els.cardCustom.value : "");
+      cardSep = unescapeCustomDelimiter(
+        els.cardCustom ? els.cardCustom.value : ""
+      );
       if (!cardSep) missingCard = true;
     }
 
@@ -1177,6 +1309,7 @@
     clearSelectedImportFile(false);
     if (els.textarea) els.textarea.value = "";
     if (els.nameInput) els.nameInput.value = "bai_moi";
+    if (els.folderInput) els.folderInput.value = "";
     if (els.termCustom) els.termCustom.value = "";
     if (els.cardCustom) els.cardCustom.value = "";
     setRadioValue("import-term-sep", "tab");
@@ -1223,6 +1356,7 @@
         deckId,
         index,
         key,
+        cardKey: key,
         explicitId: "",
         schema: "front_back",
         origFront: front,
@@ -1234,6 +1368,8 @@
         back,
         displayMain,
         displaySub,
+        kana: displayMain,
+        kanji: displaySub,
         speechText: displayMain || front,
         isEdited: false,
         editRecord: null,
@@ -1268,7 +1404,10 @@
     if (els.btnClose) els.btnClose.addEventListener("click", close);
     if (els.btnCancel) els.btnCancel.addEventListener("click", close);
     els.modal.addEventListener("click", (ev) => {
-      if (ev.target === els.modal || ev.target.classList.contains("modal-backdrop")) {
+      if (
+        ev.target === els.modal ||
+        ev.target.classList.contains("modal-backdrop")
+      ) {
         close();
       }
     });
@@ -1313,13 +1452,17 @@
     }
 
     document
-      .querySelectorAll('input[name="import-term-sep"], input[name="import-card-sep"]')
+      .querySelectorAll(
+        'input[name="import-term-sep"], input[name="import-card-sep"]'
+      )
       .forEach((radio) => {
         radio.addEventListener("change", () => {
           importState.userPickedDelimiter = true;
           if (radio.value === "custom") {
             const targetInput =
-              radio.name === "import-term-sep" ? els.termCustom : els.cardCustom;
+              radio.name === "import-term-sep"
+                ? els.termCustom
+                : els.cardCustom;
             if (targetInput) setTimeout(() => targetInput.focus(), 0);
           }
           updateImportPreview();
@@ -1365,7 +1508,8 @@
         _trialProgress.clear();
 
         const rawName =
-          (els.nameInput && els.nameInput.value.trim().replace(/\.json$/i, "")) ||
+          (els.nameInput &&
+            els.nameInput.value.trim().replace(/\.json$/i, "")) ||
           "bai_moi";
         const trialDeckId = TRIAL_PREFIX + Date.now();
         const trialCards = buildTrialCards(trialDeckId, parsed.cards);
@@ -1390,13 +1534,17 @@
         }
 
         const deckName =
-          (els.nameInput && els.nameInput.value.trim().replace(/\.json$/i, "").trim()) ||
+          (els.nameInput &&
+            els.nameInput.value.trim().replace(/\.json$/i, "").trim()) ||
           "bai_moi";
+        const groupPath = els.folderInput
+          ? utils.normalizePath(els.folderInput.value || "")
+          : "";
         const fileName = sanitizeJsonFilename(deckName);
 
         const created = App.data.addCustomDeck({
           name: deckName,
-          groupPath: "",
+          groupPath,
           cards: parsed.cards,
         });
         if (!created) {
@@ -1417,7 +1565,11 @@
           );
         } catch (_err) {
           ui.toast(
-            'Đã lưu "' + deckName + '" (' + parsed.cards.length + " thẻ) vào thư viện.",
+            'Đã lưu "' +
+              deckName +
+              '" (' +
+              parsed.cards.length +
+              " thẻ) vào thư viện.",
             "ok"
           );
         }
@@ -1429,7 +1581,7 @@
     }
   }
 
-  /* ==================== TU DONG CAP NHAT FORM KHI MO MODAL ==================== */
+  /* ==================== TỰ ĐỘNG CẬP NHẬT FORM KHI MỞ MODAL ==================== */
 
   function hookOpenModalRefresh() {
     const origOpen = ui.openModal;
@@ -1440,7 +1592,7 @@
     };
   }
 
-  /* ==================== KHOI DONG CHINH ==================== */
+  /* ==================== KHỞI ĐỘNG CHÍNH ==================== */
 
   function runBackgroundSyncOnStartup() {
     const st = App.storage.getState();
@@ -1471,7 +1623,11 @@
         const hasDirty = Object.keys(st.dirtyDecks || {}).some(
           (k) => st.dirtyDecks[k]
         );
-        if (hasDirty && st.settings.autoSync && App.storage.getEffectiveSyncUrl()) {
+        if (
+          hasDirty &&
+          st.settings.autoSync &&
+          App.storage.getEffectiveSyncUrl()
+        ) {
           App.data.syncNow({ full: false }).catch(() => {});
         }
       }
@@ -1497,6 +1653,7 @@
     if (App.progress) App.progress.init();
     if (App.quiz) App.quiz.init();
 
+    updateHeaderSyncBadge();
     ui.showScreen("screen-lobby");
     setTimeout(runBackgroundSyncOnStartup, 400);
   }
