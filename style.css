@@ -1,4 +1,4 @@
-  /* style.css — Listen & Learn v12 (Ho tro doi font & in dam cau hoi dong 1, 2) */
+/* style.css — Listen & Learn v13 (Fix import bar responsive, media breakpoint, range disabled & tabular-nums) */
 
   :root {
     --bg: #000000;
@@ -568,6 +568,11 @@
   input[type="range"] {
     width: 100%;
     accent-color: var(--emerald);
+  }
+
+  input[type="range"]:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .range-blue { accent-color: #3b82f6 !important; }
@@ -1600,6 +1605,15 @@
     gap: 8px;
   }
 
+  .setting-range-head strong,
+  #set-auto-play-delay-val,
+  #set-auto-next-delay-val,
+  #set-tts-rate-val {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
   .select-compact { width: 88px; flex-shrink: 0; text-align: center; padding: 6px 8px; }
   .select-compact-wide { width: 175px; flex-shrink: 0; padding: 6px 8px; font-size: 0.82rem; }
 
@@ -1661,6 +1675,71 @@
     display: flex;
     flex-direction: column;
     gap: 18px;
+  }
+
+  /* ==================== THANH CHON 1 FILE (IMPORT MODAL) ==================== */
+
+  .import-file-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #1a1d2a;
+    border: 1px dashed #353952;
+  }
+
+  .import-btn-file {
+    height: 34px;
+    padding: 0 13px;
+    border-radius: 8px;
+    background: #2b3046;
+    border-color: #404665;
+    color: #f4f4f5;
+    font-weight: 700;
+  }
+
+  .import-btn-file:hover:not(:disabled) {
+    background: #363c57;
+    border-color: #616df5;
+  }
+
+  .import-file-label {
+    flex: 1 1 180px;
+    min-width: 0;
+    font-size: 0.84rem;
+    color: #9ca3af;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .import-file-label.has-file {
+    color: #6ee7b7;
+    font-weight: 600;
+  }
+
+  .import-file-clear {
+    appearance: none;
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 9999px;
+    background: #2f3348;
+    color: #cbd5e1;
+    font-size: 16px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .import-file-clear:hover {
+    background: #404663;
+    color: #ffffff;
   }
 
   .modal-import .import-textarea {
@@ -2065,7 +2144,7 @@
     }
   }
 
-  @media (max-width: 1200px) {
+  @media (max-width: 999px) {
     :root {
       --quiz-topbar-h: 34px;
     }
@@ -2169,10 +2248,6 @@
       padding: 3px 6px;
     }
 
-    .quiz-result-banner {
-      top: calc(var(--quiz-topbar-h) + 4px);
-    }
-
     /* Khoi KPI: giam kich thuoc that xuong 50%, khong dung scale */
     .kpi-panel {
       padding: 6px 7px;
@@ -2231,6 +2306,7 @@
     }
 
     .quiz-result-banner {
+      top: calc(var(--quiz-topbar-h) + 4px);
       flex-wrap: nowrap;
       gap: 8px;
       padding: 0px;
@@ -2318,71 +2394,6 @@
 
     .modal-import .modal-dialog.modal-import-dialog {
       max-width: 1140px;
-    }
-
-    /* ==================== THANH CHON 1 FILE (IMPORT MODAL) ==================== */
-
-    .import-file-bar {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: #1a1d2a;
-      border: 1px dashed #353952;
-    }
-
-    .import-btn-file {
-      height: 34px;
-      padding: 0 13px;
-      border-radius: 8px;
-      background: #2b3046;
-      border-color: #404665;
-      color: #f4f4f5;
-      font-weight: 700;
-    }
-
-    .import-btn-file:hover:not(:disabled) {
-      background: #363c57;
-      border-color: #616df5;
-    }
-
-    .import-file-label {
-      flex: 1 1 180px;
-      min-width: 0;
-      font-size: 0.84rem;
-      color: #9ca3af;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .import-file-label.has-file {
-      color: #6ee7b7;
-      font-weight: 600;
-    }
-
-    .import-file-clear {
-      appearance: none;
-      width: 26px;
-      height: 26px;
-      border: none;
-      border-radius: 9999px;
-      background: #2f3348;
-      color: #cbd5e1;
-      font-size: 16px;
-      line-height: 1;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-
-    .import-file-clear:hover {
-      background: #404663;
-      color: #ffffff;
     }
   }
 
@@ -2698,4 +2709,26 @@
   .word-row-actions {
     justify-content: flex-end;
   }
+}
+
+.guide-panel {
+  margin-top: 16px;
+  overflow: visible;
+  max-height: none;
+}
+
+.guide-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.guide-content p {
+  margin: 0;
+}
+
+.guide-content strong {
+  color: var(--text);
 }

@@ -1,6 +1,7 @@
 /*
  * js04_audio_edit.js
- * - App.audio: Google TTS (referrerPolicy no-referrer, gán playbackRate sau load(),
+ * - App.audio: Google TTS (referrerPolicy no-referrer, gán playbackRate sau load()/loadedmetadata/play(),
+ *              sửa race condition unlockAudio() ngắt tiếng lần đầu, chống chồng tiếng khi timeout,
  *              sửa lỗi đọc lặp [Kanji]) + fallback Web Speech API + mở khóa iOS/Safari
  * - App.edit : hộp thoại sửa từ (#edit-modal), đồng bộ WORD_EDITS với Code.gs
  *              Xuất cả openEditModal(deckId, card, onSaved) lẫn alias open(...) cho js05
@@ -40,6 +41,13 @@
     return audioState.el;
   }
 
+  function clearAudioHandlers(el) {
+    if (!el) return;
+    el.onended = null;
+    el.onerror = null;
+    el.onloadedmetadata = null;
+  }
+
   // Làm sạch chữ trước khi đọc TTS để không đọc dấu ngoặc / chú thích / cụm [Kanji] trùng
   function cleanTextForSpeech(rawText, lang) {
     let text = String(rawText || "").trim();
@@ -53,25 +61,25 @@
     const isJa = !lang || String(lang).toLowerCase().startsWith("ja");
     if (isJa) {
       text = text.replace(/（[^）]*）/g, " ").replace(/\([^)]*\)/g, " ");
-      text = text.replace(/[「」『』【】〜～・]/g, " ");
-      // Cụm [駅に] có chứa Kanji -> bỏ để tránh đọc lặp; chỉ giữ cụm thuần kana như [えきに]
-      text = text.replace(/\[([^\]]+)\]/g, (_m, inner) => {
-        if (/[\u4e00-\u9faf]/.test(inner)) return " ";
+      text = text.replace(/[「」『』【】〜～・／/]/g, " ");
+      // Cụm [駅に] hoặc ［駅に］ chứa Kanji/々 -> bỏ tránh đọc lặp; chỉ giữ cụm thuần kana như [えきに]
+      text = text.replace(/[\[\［]([^\]\］]+)[\]\］]/g, (_m, inner) => {
+        if (/[\u3400-\u4dbf\u4e00-\u9faf\u3005]/.test(inner)) return " ";
         return /[\u3040-\u30ff]/.test(inner) ? inner : " ";
       });
       text = text.replace(/\s+/g, " ").trim();
       if (!text) {
         text = String(rawText || "")
           .replace(/[\r\n]+/g, " ")
-          .replace(/[\[\]]/g, " ")
+          .replace(/[\[\]\［\］]/g, " ")
           .replace(/\s+/g, " ")
           .trim();
       }
     } else {
       text = text
-        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/[\[\［][^\]\］]*[\]\］]/g, " ")
         .replace(/\([^)]*\)/g, " ")
-        .replace(/[~〜]/g, " ")
+        .replace(/[~〜／/]/g, " ")
         .replace(/\s+/g, " ")
         .trim();
     }
@@ -124,8 +132,7 @@
       } catch (_err) {
         // Bỏ qua lỗi trạng thái Safari
       }
-      audioState.el.onended = null;
-      audioState.el.onerror = null;
+      clearAudioHandlers(audioState.el);
     }
     try {
       if (window.speechSynthesis) {
@@ -140,17 +147,27 @@
   function unlockAudio() {
     if (audioState.unlocked) return;
     const el = getAudioEl();
+    const token = audioState.playToken;
     try {
       el.muted = true;
       el.src = SILENT_WAV;
       const p = el.play();
       if (p && typeof p.then === "function") {
         p.then(() => {
-          el.pause();
-          el.muted = false;
+          // Chỉ pause khi chưa có lệnh speak() nào chen vào cùng phần tử Audio
+          if (audioState.playToken === token && el.src === SILENT_WAV) {
+            try {
+              el.pause();
+            } catch (_err) {
+              // Bỏ qua lỗi trạng thái Safari
+            }
+            el.muted = false;
+          }
           audioState.unlocked = true;
         }).catch(() => {
-          el.muted = false;
+          if (audioState.playToken === token) {
+            el.muted = false;
+          }
         });
       } else {
         el.muted = false;
@@ -161,15 +178,20 @@
     }
   }
 
+  function resolveGoogleTtsLang(lang) {
+    const low = String(lang || "ja-JP").toLowerCase();
+    if (low.startsWith("vi")) return "vi";
+    if (low.startsWith("en")) return "en";
+    return "ja";
+  }
+
   function speakChunkViaGoogleTts(chunk, lang, rate, token) {
     return new Promise((resolve, reject) => {
       if (token !== audioState.playToken) return resolve(false);
 
       const el = getAudioEl();
       const safeRate = clampNum(rate || 1.0, 0.6, 1.5);
-      const tl = String(lang || "ja-JP").toLowerCase().startsWith("vi")
-        ? "vi"
-        : "ja";
+      const tl = resolveGoogleTtsLang(lang);
       const url =
         "https://translate.google.com/translate_tts?ie=UTF-8&tl=" +
         tl +
@@ -181,8 +203,14 @@
         if (settled) return;
         settled = true;
         clearSafetyTimer();
-        el.onended = null;
-        el.onerror = null;
+        clearAudioHandlers(el);
+        if (!ok && token === audioState.playToken) {
+          try {
+            el.pause();
+          } catch (_e) {
+            // Bỏ qua lỗi trạng thái Safari
+          }
+        }
         if (ok) resolve(true);
         else reject(err || new Error("Google TTS lỗi"));
       };
@@ -190,6 +218,11 @@
       el.onended = () => finish(true);
       el.onerror = () =>
         finish(false, new Error("Không tải được luồng Google TTS"));
+      el.onloadedmetadata = () => {
+        if (token === audioState.playToken) {
+          el.playbackRate = safeRate;
+        }
+      };
 
       try {
         el.pause();
@@ -225,8 +258,8 @@
     const chunks = splitSpeechChunks(cleanText, 170);
     let chain = Promise.resolve(true);
     chunks.forEach((ch) => {
-      chain = chain.then(() => {
-        if (token !== audioState.playToken) return false;
+      chain = chain.then((prevOk) => {
+        if (!prevOk || token !== audioState.playToken) return false;
         return speakChunkViaGoogleTts(ch, lang, rate, token);
       });
     });
@@ -243,7 +276,7 @@
     if (matching.length === 0) return null;
 
     const preferred = matching.find((v) =>
-      /google|kyoko|otoya|haruka|nanami|microsoft|linh|an/i.test(v.name || "")
+      /google|kyoko|otoya|haruka|nanami|microsoft|linh|\ban\b/i.test(v.name || "")
     );
     return preferred || matching[0];
   }
@@ -259,17 +292,22 @@
       }
 
       let settled = false;
+      let utt = null;
       const finish = (ok, err) => {
         if (settled) return;
         settled = true;
         clearSafetyTimer();
+        if (utt) {
+          utt.onend = null;
+          utt.onerror = null;
+        }
         if (ok) resolve(true);
         else reject(err || new Error("Web Speech lỗi"));
       };
 
       try {
         window.speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(cleanText);
+        utt = new SpeechSynthesisUtterance(cleanText);
         utt.lang = lang || "ja-JP";
         utt.rate = clampNum(rate || 1.0, 0.6, 1.5);
         const voice = pickVoice(utt.lang);
@@ -366,13 +404,22 @@
     };
   }
 
+  function clearEditState() {
+    editState.deckId = null;
+    editState.card = null;
+    editState.onSaved = null;
+  }
+
   function bindEditModalEvents() {
     if (editState.bound) return;
     const els = getEditEls();
     if (!els.modal) return;
     editState.bound = true;
 
-    const close = () => App.ui.closeModal("edit-modal");
+    const close = () => {
+      clearEditState();
+      App.ui.closeModal("edit-modal");
+    };
 
     if (els.btnClose) els.btnClose.addEventListener("click", close);
     if (els.btnCancel) els.btnCancel.addEventListener("click", close);
@@ -389,6 +436,9 @@
     if (els.btnSave) {
       els.btnSave.addEventListener("click", () => {
         if (!editState.deckId || !editState.card) return;
+        const targetDeckId = editState.deckId;
+        const targetCard = editState.card;
+        const callback = editState.onSaved;
         const newFront = els.front ? els.front.value : "";
         const newBack = els.back ? els.back.value : "";
 
@@ -401,21 +451,28 @@
         Promise.resolve()
           .then(() =>
             App.data.applyAndSaveEdit(
-              editState.deckId,
-              editState.card,
+              targetDeckId,
+              targetCard,
               newFront,
               newBack
             )
           )
           .then((res) => {
-            App.ui.toast(
-              res && res.synced
-                ? "Đã lưu & gửi lên Google Sheets (WORD_EDITS)."
-                : "Đã lưu cục bộ (chưa gửi được lên Sheets).",
-              res && res.synced ? "ok" : "info"
-            );
-            if (typeof editState.onSaved === "function") {
-              editState.onSaved(editState.card);
+            if (res && res.trial) {
+              App.ui.toast(
+                "Đã sửa tạm trong chế độ Học thử (không lưu về máy/Sheets).",
+                "info"
+              );
+            } else {
+              App.ui.toast(
+                res && res.synced
+                  ? "Đã lưu & gửi lên Google Sheets (WORD_EDITS)."
+                  : "Đã lưu cục bộ (chưa gửi được lên Sheets).",
+                res && res.synced ? "ok" : "info"
+              );
+            }
+            if (typeof callback === "function") {
+              callback(targetCard);
             }
             close();
           })
@@ -434,18 +491,29 @@
     if (els.btnRevert) {
       els.btnRevert.addEventListener("click", () => {
         if (!editState.deckId || !editState.card) return;
+        const targetDeckId = editState.deckId;
+        const targetCard = editState.card;
+        const callback = editState.onSaved;
+
         els.btnRevert.disabled = true;
         Promise.resolve()
-          .then(() => App.data.revertEdit(editState.deckId, editState.card))
+          .then(() => App.data.revertEdit(targetDeckId, targetCard))
           .then((res) => {
-            App.ui.toast(
-              res && res.synced
-                ? "Đã khôi phục gốc và xóa bản chờ trên Sheets."
-                : "Đã khôi phục gốc trên máy.",
-              "info"
-            );
-            if (typeof editState.onSaved === "function") {
-              editState.onSaved(editState.card);
+            if (res && res.trial) {
+              App.ui.toast(
+                "Đã khôi phục gốc trong chế độ Học thử.",
+                "info"
+              );
+            } else {
+              App.ui.toast(
+                res && res.synced
+                  ? "Đã khôi phục gốc và xóa bản chờ trên Sheets."
+                  : "Đã khôi phục gốc trên máy.",
+                "info"
+              );
+            }
+            if (typeof callback === "function") {
+              callback(targetCard);
             }
             close();
           })
@@ -505,7 +573,8 @@
     cleanTextForSpeech,
     unlockAudio,
     speak,
-    playText: (text, lang) => speak(text, { lang: lang || "ja-JP" }),
+    playText: (text, lang, options) =>
+      speak(text, Object.assign({ lang: lang || "ja-JP" }, options || {})),
     stop: stopAudio,
   };
 
