@@ -1,13 +1,16 @@
 /*
  * js02_srs.js
- * - Thang 9 bac (bo qua Lv4 va Lv7), luu Unix giay & interval 4 chu so thap phan
+ * - Thang 9 bac chinh (bo qua Lv4 va Lv7), luu Unix giay & interval 4 chu so thap phan
+ * - Dung truong `rep` (1 = 1/2, 2 = 2/2) de giu buoc con ma khong bi Code.gs xoa mat
  * - Lv0: chua hoc (KHONG BAO GIO den han)
  * - Lv1: 20 phut (0.0139 ngay), sai giu Lv1 (Kho) — KHONG tut ve Lv0
- * - Lv2: 30 phut (0.0208 ngay), nhanh thuong / Kho 1/2 -> 2/2, sai tut Lv1 (Kho)
- * - Lv3: 30 phut (0.0208 ngay), hoan tat buoc 2/2 len Lv5, sai tut Lv2
- * - Lv5: 1 - 1.5 ngay, Lv6: 3 - 3.5 ngay, Lv8: 5 - 5.5 ngay, Lv9: 8 - 8.5 ngay
- * - Lv10: bat dau 10 ngay, moi lan dung +2 ngay (toi da 365 ngay)
- * - Dung truong `rep` de giu buoc 1/2 <-> 2/2 ma khong bi Code.gs xoa mat
+ * - Lv2: 30 phut (0.0208 ngay), nhanh thuong / Kho 1/2 -> Kho 2/2 -> Lv3 (1/2), sai tut Lv1 (Kho)
+ * - Lv3: 30 phut (0.0208 ngay), Lv3 (1/2) -> Lv3 (2/2) -> Lv5 (1/2), sai tut Lv2
+ * - Lv5: Lv5 (1/2) 1 ngay -> Lv5 (2/2) 1.5 ngay -> Lv6 (1/2), sai tut Lv3 (1/2)
+ * - Lv6: Lv6 (1/2) 3 ngay -> Lv6 (2/2) 3.5 ngay -> Lv8 (1/2), sai tut Lv5 (1/2)
+ * - Lv8: Lv8 (1/2) 5 ngay -> Lv8 (2/2) 5.5 ngay -> Lv9, sai tut Lv6 (1/2)
+ * - Lv9: 8 - 8.5 ngay -> Lv10, sai tut Lv8 (1/2)
+ * - Lv10: bat dau 10 ngay, moi lan dung +2 ngay (toi da 365 ngay), sai tut Lv9
  */
 (function () {
   "use strict";
@@ -22,6 +25,7 @@
 
   const LEVELS = [0, 1, 2, 3, 5, 6, 8, 9, 10];
   const LEARNED_LEVELS = [1, 2, 3, 5, 6, 8, 9, 10];
+  const SUBSTEP_LEVELS = [3, 5, 6, 8];
 
   const LEVEL_INFO = {
     0: {
@@ -44,7 +48,7 @@
       lv: 2,
       label: "Lv2",
       name: "Đang nhớ",
-      passRule: "Hẹn 30 phút (nhánh thường / Khó 1/2→2/2)",
+      passRule: "Hẹn 30 phút (nhánh thường / Khó 1/2→2/2) → lên Lv3 (1/2)",
       failRule: "Tụt về Lv1 (Khó)",
       bucket: "learning",
     },
@@ -52,7 +56,7 @@
       lv: 3,
       label: "Lv3",
       name: "Chốt nhớ",
-      passRule: "Hẹn 30 phút, hoàn tất bước 2/2 lên Lv5",
+      passRule: "Hẹn 30 phút: Lv3 (1/2) → Lv3 (2/2) → lên Lv5 (1/2)",
       failRule: "Tụt về Lv2",
       bucket: "learning",
     },
@@ -60,32 +64,32 @@
       lv: 5,
       label: "Lv5",
       name: "Thuộc",
-      passRule: "1 – 1.5 ngày",
-      failRule: "Tụt về Lv3",
+      passRule: "Lv5 (1/2): 1 ngày → Lv5 (2/2): 1.5 ngày → lên Lv6 (1/2)",
+      failRule: "Tụt về Lv3 (1/2)",
       bucket: "known",
     },
     6: {
       lv: 6,
       label: "Lv6",
       name: "Thuộc vững",
-      passRule: "3 – 3.5 ngày",
-      failRule: "Tụt về Lv5",
+      passRule: "Lv6 (1/2): 3 ngày → Lv6 (2/2): 3.5 ngày → lên Lv8 (1/2)",
+      failRule: "Tụt về Lv5 (1/2)",
       bucket: "known",
     },
     8: {
       lv: 8,
       label: "Lv8",
       name: "Thuộc sâu",
-      passRule: "5 – 5.5 ngày",
-      failRule: "Tụt 1 bậc → Lv6",
+      passRule: "Lv8 (1/2): 5 ngày → Lv8 (2/2): 5.5 ngày → lên Lv9",
+      failRule: "Tụt về Lv6 (1/2)",
       bucket: "mastered",
     },
     9: {
       lv: 9,
       label: "Lv9",
       name: "Rất vững",
-      passRule: "8 – 8.5 ngày",
-      failRule: "Tụt 1 bậc → Lv8",
+      passRule: "8 – 8.5 ngày → lên Lv10",
+      failRule: "Tụt về Lv8 (1/2)",
       bucket: "mastered",
     },
     10: {
@@ -138,12 +142,24 @@
     return "mastered";
   }
 
+  function hasSubSteps(lv) {
+    return SUBSTEP_LEVELS.includes(utils.normalizeLevelNumber(lv));
+  }
+
+  function getSubStep(raw) {
+    const e = safeEntry(raw);
+    if (!hasSubSteps(e.lv)) return 0;
+    return e.rep >= 2 ? 2 : 1;
+  }
+
   function getLevelLabel(raw) {
     const e = safeEntry(raw);
     if (e.lv === 0) return "Lv0";
     if (e.lv === 1 && e.hard) return "Lv1 (Khó)";
     if (e.lv === 2 && e.hard) return e.rep >= 2 ? "Lv2 (Khó 2/2)" : "Lv2 (Khó 1/2)";
-    if (e.lv === 3) return "Lv3 (2/2)";
+    if (hasSubSteps(e.lv)) {
+      return e.rep >= 2 ? "Lv" + e.lv + " (2/2)" : "Lv" + e.lv + " (1/2)";
+    }
     return "Lv" + e.lv;
   }
 
@@ -164,15 +180,15 @@
     return Math.max(minLv, LEVELS[idx - 1]);
   }
 
-  function getBaseIntervalDays(lv, isClean) {
+  function getBaseIntervalDays(lv, isStep2OrClean) {
     const n = utils.normalizeLevelNumber(lv);
     if (n <= 0) return 0;
     if (n === 1) return MIN_20_DAYS;
     if (n === 2 || n === 3) return MIN_30_DAYS;
-    if (n === 5) return isClean ? 1.5 : 1;
-    if (n === 6) return isClean ? 3.5 : 3;
-    if (n === 8) return isClean ? 5.5 : 5;
-    if (n === 9) return isClean ? 8.5 : 8;
+    if (n === 5) return isStep2OrClean ? 1.5 : 1;
+    if (n === 6) return isStep2OrClean ? 3.5 : 3;
+    if (n === 8) return isStep2OrClean ? 5.5 : 5;
+    if (n === 9) return isStep2OrClean ? 8.5 : 8;
     return 10;
   }
 
@@ -191,8 +207,6 @@
 
     if (isCorrect) {
       okCount += 1;
-      const cleanPromotion = !prev.hard && prev.rep >= 2;
-      const normalRangeHigh = !prev.hard && prev.rep >= 1;
 
       if (lv === 0) {
         lv = 1;
@@ -217,32 +231,68 @@
           hard = true;
           interval = MIN_30_DAYS;
         } else {
-          // Hoan tat buoc 2/2 -> Lv3 (chuan bi len Lv5)
+          // Hoan tat Lv2 (thuong hoac Kho 2/2) -> Lv3 (1/2)
           lv = 3;
-          rep = prev.hard ? 1 : 2;
+          rep = 1;
           hard = false;
           interval = MIN_30_DAYS;
         }
       } else if (lv === 3) {
-        lv = 5;
-        rep = 1;
-        hard = false;
-        interval = getBaseIntervalDays(5, cleanPromotion);
+        if (prev.rep < 2) {
+          // Lv3 (1/2) -> Lv3 (2/2)
+          lv = 3;
+          rep = 2;
+          hard = false;
+          interval = MIN_30_DAYS;
+        } else {
+          // Lv3 (2/2) -> Lv5 (1/2)
+          lv = 5;
+          rep = 1;
+          hard = false;
+          interval = getBaseIntervalDays(5, false);
+        }
       } else if (lv === 5) {
-        lv = 6;
-        rep = 1;
-        hard = false;
-        interval = getBaseIntervalDays(6, normalRangeHigh);
+        if (prev.rep < 2) {
+          // Lv5 (1/2) -> Lv5 (2/2)
+          lv = 5;
+          rep = 2;
+          hard = false;
+          interval = getBaseIntervalDays(5, true);
+        } else {
+          // Lv5 (2/2) -> Lv6 (1/2)
+          lv = 6;
+          rep = 1;
+          hard = false;
+          interval = getBaseIntervalDays(6, false);
+        }
       } else if (lv === 6) {
-        lv = 8;
-        rep = 1;
-        hard = false;
-        interval = getBaseIntervalDays(8, normalRangeHigh);
+        if (prev.rep < 2) {
+          // Lv6 (1/2) -> Lv6 (2/2)
+          lv = 6;
+          rep = 2;
+          hard = false;
+          interval = getBaseIntervalDays(6, true);
+        } else {
+          // Lv6 (2/2) -> Lv8 (1/2)
+          lv = 8;
+          rep = 1;
+          hard = false;
+          interval = getBaseIntervalDays(8, false);
+        }
       } else if (lv === 8) {
-        lv = 9;
-        rep = 1;
-        hard = false;
-        interval = getBaseIntervalDays(9, normalRangeHigh);
+        if (prev.rep < 2) {
+          // Lv8 (1/2) -> Lv8 (2/2)
+          lv = 8;
+          rep = 2;
+          hard = false;
+          interval = getBaseIntervalDays(8, true);
+        } else {
+          // Lv8 (2/2) -> Lv9
+          lv = 9;
+          rep = 1;
+          hard = false;
+          interval = getBaseIntervalDays(9, true);
+        }
       } else if (lv === 9) {
         lv = 10;
         rep = 1;
@@ -279,29 +329,29 @@
         interval = MIN_30_DAYS;
       } else if (lv === 5) {
         lv = 3;
-        rep = 0;
+        rep = 1;
         hard = false;
         interval = MIN_30_DAYS;
       } else if (lv === 6) {
         lv = 5;
-        rep = 0;
+        rep = 1;
         hard = false;
-        interval = 1;
+        interval = getBaseIntervalDays(5, false);
       } else if (lv === 8) {
         lv = 6;
-        rep = 0;
+        rep = 1;
         hard = false;
-        interval = 3;
+        interval = getBaseIntervalDays(6, false);
       } else if (lv === 9) {
         lv = 8;
-        rep = 0;
+        rep = 1;
         hard = false;
-        interval = 5;
+        interval = getBaseIntervalDays(8, false);
       } else {
         lv = 9;
         rep = 0;
         hard = false;
-        interval = 8;
+        interval = getBaseIntervalDays(9, false);
       }
     }
 
@@ -324,33 +374,102 @@
     };
   }
 
-  // Nut +/- o man Tien do: da hoc roi san toi thieu luon la Lv1
+  // Nut +/- o man Tien do: di qua day du tung buoc 1/2 <-> 2/2; da hoc roi san toi thieu la Lv1
   function adjustCardLevel(raw, delta, nowInput) {
     const nowSec = nowInput !== undefined ? utils.toUnixSec(nowInput) : utils.nowSec();
     const prev = safeEntry(raw);
     const step = delta >= 0 ? 1 : -1;
 
     if (step > 0) {
-      let nextLv = getNextLevel(prev.lv);
-      let interval;
-      if (prev.lv === 10) {
+      let nextLv = prev.lv;
+      let rep = 1;
+      let hard = false;
+      let interval = MIN_20_DAYS;
+
+      if (prev.lv <= 0) {
+        nextLv = 1;
+        rep = 1;
+        hard = false;
+        interval = MIN_20_DAYS;
+      } else if (prev.lv === 1) {
+        nextLv = 2;
+        rep = 1;
+        hard = Boolean(prev.hard);
+        interval = MIN_30_DAYS;
+      } else if (prev.lv === 2) {
+        if (prev.hard && prev.rep < 2) {
+          nextLv = 2;
+          rep = 2;
+          hard = true;
+          interval = MIN_30_DAYS;
+        } else {
+          nextLv = 3;
+          rep = 1;
+          hard = false;
+          interval = MIN_30_DAYS;
+        }
+      } else if (prev.lv === 3) {
+        if (prev.rep < 2) {
+          nextLv = 3;
+          rep = 2;
+          interval = MIN_30_DAYS;
+        } else {
+          nextLv = 5;
+          rep = 1;
+          interval = getBaseIntervalDays(5, false);
+        }
+      } else if (prev.lv === 5) {
+        if (prev.rep < 2) {
+          nextLv = 5;
+          rep = 2;
+          interval = getBaseIntervalDays(5, true);
+        } else {
+          nextLv = 6;
+          rep = 1;
+          interval = getBaseIntervalDays(6, false);
+        }
+      } else if (prev.lv === 6) {
+        if (prev.rep < 2) {
+          nextLv = 6;
+          rep = 2;
+          interval = getBaseIntervalDays(6, true);
+        } else {
+          nextLv = 8;
+          rep = 1;
+          interval = getBaseIntervalDays(8, false);
+        }
+      } else if (prev.lv === 8) {
+        if (prev.rep < 2) {
+          nextLv = 8;
+          rep = 2;
+          interval = getBaseIntervalDays(8, true);
+        } else {
+          nextLv = 9;
+          rep = 1;
+          interval = getBaseIntervalDays(9, false);
+        }
+      } else if (prev.lv === 9) {
         nextLv = 10;
+        rep = 1;
+        interval = 10;
+      } else {
+        nextLv = 10;
+        rep = Math.max(1, prev.rep + 1);
         interval = Math.min(
           App.CFG.MAX_INTERVAL_DAYS,
           Math.max(10, Math.round(prev.interval || 10)) + 2
         );
-      } else {
-        interval = getBaseIntervalDays(nextLv, false);
       }
+
       interval = utils.round4(interval);
       return {
         lv: nextLv,
-        rep: 1,
+        rep,
         interval,
         due: Math.floor(nowSec + interval * DAY_SEC),
         lastRev: nowSec,
         ease: prev.ease || 2.5,
-        hard: false,
+        hard,
         lapses: prev.lapses,
         okCount: Math.max(1, prev.okCount),
         wrongCount: prev.wrongCount,
@@ -361,16 +480,87 @@
       return emptyEntry();
     }
 
-    const downLv = getPrevLevel(prev.lv, true);
-    const interval = utils.round4(getBaseIntervalDays(downLv, false));
+    let downLv = 1;
+    let rep = 0;
+    let hard = false;
+    let interval = MIN_20_DAYS;
+
+    if (prev.lv === 1) {
+      downLv = 1;
+      rep = 0;
+      hard = true;
+      interval = MIN_20_DAYS;
+    } else if (prev.lv === 2) {
+      if (prev.hard && prev.rep >= 2) {
+        downLv = 2;
+        rep = 1;
+        hard = true;
+        interval = MIN_30_DAYS;
+      } else {
+        downLv = 1;
+        rep = 0;
+        hard = true;
+        interval = MIN_20_DAYS;
+      }
+    } else if (prev.lv === 3) {
+      if (prev.rep >= 2) {
+        downLv = 3;
+        rep = 1;
+        interval = MIN_30_DAYS;
+      } else {
+        downLv = 2;
+        rep = 1;
+        interval = MIN_30_DAYS;
+      }
+    } else if (prev.lv === 5) {
+      if (prev.rep >= 2) {
+        downLv = 5;
+        rep = 1;
+        interval = getBaseIntervalDays(5, false);
+      } else {
+        downLv = 3;
+        rep = 2;
+        interval = MIN_30_DAYS;
+      }
+    } else if (prev.lv === 6) {
+      if (prev.rep >= 2) {
+        downLv = 6;
+        rep = 1;
+        interval = getBaseIntervalDays(6, false);
+      } else {
+        downLv = 5;
+        rep = 2;
+        interval = getBaseIntervalDays(5, true);
+      }
+    } else if (prev.lv === 8) {
+      if (prev.rep >= 2) {
+        downLv = 8;
+        rep = 1;
+        interval = getBaseIntervalDays(8, false);
+      } else {
+        downLv = 6;
+        rep = 2;
+        interval = getBaseIntervalDays(6, true);
+      }
+    } else if (prev.lv === 9) {
+      downLv = 8;
+      rep = 2;
+      interval = getBaseIntervalDays(8, true);
+    } else {
+      downLv = 9;
+      rep = 1;
+      interval = getBaseIntervalDays(9, false);
+    }
+
+    interval = utils.round4(interval);
     return {
       lv: downLv,
-      rep: 0,
+      rep,
       interval,
       due: Math.floor(nowSec + interval * DAY_SEC),
       lastRev: nowSec,
       ease: prev.ease || 2.5,
-      hard: downLv === 1,
+      hard,
       lapses: prev.lapses,
       okCount: prev.okCount,
       wrongCount: prev.wrongCount,
@@ -565,12 +755,15 @@
     MIN_30_DAYS,
     LEVELS,
     LEARNED_LEVELS,
+    SUBSTEP_LEVELS,
     LEVEL_INFO,
     emptyEntry,
     safeEntry,
     isLearned,
     isCardDue,
     getBucket,
+    hasSubSteps,
+    getSubStep,
     getLevelLabel,
     getNextLevel,
     getPrevLevel,

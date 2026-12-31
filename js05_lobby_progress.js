@@ -2,8 +2,9 @@
  * js05_lobby_progress.js
  * - App.lobby: Sanh Thu vien (cay thu muc, KPI tong, tim kiem, sap xep, thanh tien do 4 doan,
  *              on tap ca thu muc / toan cuc, trang thai dong bo)
- * - App.progress: Man Tien do tu vung (loc theo pham vi/trang thai/9 bac Lv0..Lv10,
- *                 tim kiem khong lag, phan trang, nut +/- tang giam cap tai cho, loa, sua tu)
+ * - App.progress: Man Tien do tu vung (loc theo pham vi/trang thai/9 bac + buoc con 1/2 & 2/2
+ *                 cho Lv3/Lv5/Lv6/Lv8, tim kiem khong lag, phan trang, nut +/- tang giam tung buoc,
+ *                 loa, sua tu)
  */
 (function () {
   "use strict";
@@ -637,12 +638,46 @@
 
   /* ==================== PHAN 2: MAN TIEN DO TU VUNG (App.progress) ==================== */
 
+  function buildLevelPillSpecs() {
+    const specs = [];
+    srs.LEVELS.forEach((lv) => {
+      if (srs.hasSubSteps(lv)) {
+        specs.push({ key: lv + "_1", lv, label: "Lv" + lv + " 1/2" });
+        specs.push({ key: lv + "_2", lv, label: "Lv" + lv + " 2/2" });
+      } else {
+        specs.push({ key: String(lv), lv, label: "Lv" + lv });
+      }
+    });
+    return specs;
+  }
+
+  const LEVEL_PILL_SPECS = buildLevelPillSpecs();
+
+  function getFilterKey(entry) {
+    if (srs.hasSubSteps(entry.lv)) {
+      const step = srs.getSubStep(entry);
+      return entry.lv + "_" + (step >= 2 ? 2 : 1);
+    }
+    return String(entry.lv);
+  }
+
+  function matchesLevelFilter(entry, lvFilter) {
+    if (!lvFilter || lvFilter === "all") return true;
+    if (lvFilter.indexOf("_") >= 0) {
+      const parts = lvFilter.split("_");
+      const targetLv = Number(parts[0]);
+      const targetStep = Number(parts[1]);
+      return entry.lv === targetLv && srs.getSubStep(entry) === targetStep;
+    }
+    return String(entry.lv) === lvFilter;
+  }
+
   const progState = {
     initialized: false,
     scopeValue: "all", // "all" | "folder:<path>" | "deck:<id>"
     searchQuery: "",
     statusFilter: "all", // "all" | "due" | "new" | "learning" | "known" | "mastered"
-    levelFilter: "all", // "all" | "0" | "1" | "2" | "3" | "5" | "6" | "8" | "9" | "10"
+    levelFilter: "all", // "all" | "0" | "1" | "2" | "3_1" | "3_2" | "5_1" | "5_2" | "6_1" | "6_2" | "8_1" | "8_2" | "9" | "10" (hoac so nguyen "3", "5", "6", "8")
     loadedRows: [],
     filteredRows: [],
     renderLimit: PAGE_SIZE,
@@ -746,8 +781,12 @@
 
   function computeRowsSummary(rows, nowSec) {
     const byLevel = {};
+    const byStep = {};
     srs.LEVELS.forEach((lv) => {
       byLevel[lv] = 0;
+    });
+    LEVEL_PILL_SPECS.forEach((spec) => {
+      byStep[spec.key] = 0;
     });
 
     let due = 0;
@@ -760,6 +799,9 @@
     rows.forEach((row) => {
       const p = App.data.getCardProgress(row.deckId, row.card);
       byLevel[p.lv] = (byLevel[p.lv] || 0) + 1;
+      const stepKey = getFilterKey(p);
+      byStep[stepKey] = (byStep[stepKey] || 0) + 1;
+
       if (p.lv <= 0) {
         newCount += 1;
       } else {
@@ -781,6 +823,7 @@
       masteredCount,
       masteredPct: rows.length > 0 ? Math.round((masteredCount / rows.length) * 100) : 0,
       byLevel,
+      byStep,
     };
     stats.segPcts = srs.getProgressBarSegments(stats);
     return stats;
@@ -818,18 +861,19 @@
           stats.total +
           ")</button>",
       ];
-      srs.LEVELS.forEach((lv) => {
-        const active = progState.levelFilter === String(lv);
+      LEVEL_PILL_SPECS.forEach((spec) => {
+        const active = progState.levelFilter === spec.key;
+        const count = (stats.byStep && stats.byStep[spec.key]) || 0;
         pills.push(
           '<button type="button" class="lv-pill lv-' +
-            lv +
+            spec.lv +
             (active ? " is-active" : "") +
             '" data-lv="' +
-            lv +
-            '">Lv' +
-            lv +
+            spec.key +
+            '">' +
+            spec.label +
             " (" +
-            (stats.byLevel[lv] || 0) +
+            count +
             ")</button>"
         );
       });
@@ -844,7 +888,7 @@
 
     const out = progState.loadedRows.filter((row) => {
       const p = App.data.getCardProgress(row.deckId, row.card);
-      if (lvFilter !== "all" && String(p.lv) !== lvFilter) return false;
+      if (!matchesLevelFilter(p, lvFilter)) return false;
 
       if (stFilter === "due" && !srs.isCardDue(p, nowSec)) return false;
       if (stFilter === "new" && p.lv !== 0) return false;
@@ -877,6 +921,9 @@
       if (dueB !== dueA) return dueB - dueA;
       if (dueA && dueB && pa.due !== pb.due) return pa.due - pb.due;
       if (pa.lv !== pb.lv) return pa.lv - pb.lv;
+      const subA = srs.getSubStep(pa);
+      const subB = srs.getSubStep(pb);
+      if (subA !== subB) return subA - subB;
       return utils.naturalCompare(a.card.displayMain, b.card.displayMain);
     });
 
@@ -941,12 +988,12 @@
       '" title="Nghe phát âm" aria-label="Nghe phát âm">🔊</button>' +
       '<button type="button" class="btn-lv" data-p-action="lv-down" data-row-idx="' +
       rowIdx +
-      '" title="Giảm bậc (giữ tối thiểu Lv1 nếu đã học)"' +
+      '" title="Giảm bậc / bước (giữ tối thiểu Lv1 nếu đã học)"' +
       (disableMinus ? " disabled" : "") +
       ">−</button>" +
       '<button type="button" class="btn-lv" data-p-action="lv-up" data-row-idx="' +
       rowIdx +
-      '" title="Tăng bậc">+</button>' +
+      '" title="Tăng bậc / bước">+</button>' +
       '<button type="button" class="btn btn-sm btn-ghost" data-p-action="edit" data-row-idx="' +
       rowIdx +
       '">Sửa</button>' +

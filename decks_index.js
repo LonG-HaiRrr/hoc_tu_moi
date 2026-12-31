@@ -1,22 +1,9 @@
 // File tự động sinh bởi code_python_tudongcapnhat_baihoc.py
 window.DECK_INDEX = {
-  "generatedAt": 1798464902,
-  "generatedAtIso": "2026-12-28T13:35:02Z",
-  "totalDecks": 28,
+  "generatedAt": 1798552533,
+  "generatedAtIso": "2026-12-29T13:55:33Z",
+  "totalDecks": 26,
   "decks": [
-    {
-      "id": "ba1",
-      "name": "ba1",
-      "title": "ba1",
-      "folder": "",
-      "path": "data/ba1.json",
-      "relPath": "ba1.json",
-      "file": "ba1.json",
-      "count": 5,
-      "updatedAt": 1798464902,
-      "hash": "cce43bed",
-      "version": "1798464902-cce43bed"
-    },
     {
       "id": "kanji/kanji 26 27",
       "name": "kanji 26 27",
@@ -26,9 +13,9 @@ window.DECK_INDEX = {
       "relPath": "kanji/kanji 26 27.json",
       "file": "kanji/kanji 26 27.json",
       "count": 47,
-      "updatedAt": 1798453184,
-      "hash": "897975ad",
-      "version": "1798453184-897975ad"
+      "updatedAt": 1798552533,
+      "hash": "dfe66e7c",
+      "version": "1798552533-dfe66e7c"
     },
     {
       "id": "kanji/kanji 28",
@@ -81,19 +68,6 @@ window.DECK_INDEX = {
       "updatedAt": 1798453184,
       "hash": "646a5672",
       "version": "1798453184-646a5672"
-    },
-    {
-      "id": "kanji/ok",
-      "name": "ok",
-      "title": "ok",
-      "folder": "kanji",
-      "path": "data/kanji/ok.json",
-      "relPath": "kanji/ok.json",
-      "file": "kanji/ok.json",
-      "count": 5,
-      "updatedAt": 1798464418,
-      "hash": "cd907e82",
-      "version": "1798464418-cd907e82"
     },
     {
       "id": "nihongo/riki 26-40",

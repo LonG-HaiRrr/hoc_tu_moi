@@ -1,8 +1,9 @@
 /*
  * js01_config_storage.js
- * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, bảng font, giới hạn SRS)
+ * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, bảng font, giới hạn SRS, SUBSTEP_LEVELS)
  * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, lọc URL)
- * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold, progress đúng 10 trường Code.gs, wordEdits, customDecks)
+ * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold, progress đúng 10 trường Code.gs,
+ *              fallback interval phân biệt bước 1/2 & 2/2 ở Lv5/Lv6/Lv8, wordEdits, customDecks)
  * - storage (loadState, saveState, dirtyDecks, backup/export, luôn lấy trực tiếp DEFAULT_SYNC_URL)
  * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ + font/độ đậm dòng 1 & 2, chuyển màn hình, modal, hiện URL mặc định)
  */
@@ -13,6 +14,7 @@
 
   const LEVELS = [0, 1, 2, 3, 5, 6, 8, 9, 10];
   const LEARNED_LEVELS = [1, 2, 3, 5, 6, 8, 9, 10];
+  const SUBSTEP_LEVELS = [3, 5, 6, 8];
   const SESSION_SIZES = ["10", "15", "20", "25", "30", "40", "50", "all"];
   const QUIZ_MODES = ["ja_to_vi", "vi_to_ja", "mixed"];
   const SORT_MODES = ["due_first", "name_asc", "progress_asc", "new_first"];
@@ -53,6 +55,7 @@
     GITHUB_URL: "https://github.com/LonG-HaiRrr/hoc_tu_moi",
     LEVELS,
     LEARNED_LEVELS,
+    SUBSTEP_LEVELS,
     SESSION_SIZES,
     QUIZ_MODES,
     SORT_MODES,
@@ -435,9 +438,9 @@
     if (interval <= 0) {
       if (lv === 1) interval = utils.minutesToDays4(20);
       else if (lv === 2 || lv === 3) interval = utils.minutesToDays4(30);
-      else if (lv === 5) interval = 1;
-      else if (lv === 6) interval = 3;
-      else if (lv === 8) interval = 5;
+      else if (lv === 5) interval = rep >= 2 ? 1.5 : 1;
+      else if (lv === 6) interval = rep >= 2 ? 3.5 : 3;
+      else if (lv === 8) interval = rep >= 2 ? 5.5 : 5;
       else if (lv === 9) interval = 8;
       else interval = 10;
     }
