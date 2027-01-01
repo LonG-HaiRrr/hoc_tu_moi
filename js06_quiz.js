@@ -4,7 +4,10 @@
  * - startFolder hỗ trợ cả (folderPath, { mode, onlyDue }) lẫn (folderPath, decks[], { onlyDue })
  * - Xuất thêm alias startFolderDue, startFiltered, startCards, startCustom cho js05
  * - Truyền { nowSec, allDecks, loadedCardsMap } vào computeDeckStatsFromMeta để đếm hạn ôn nhất quán
- * - Trộn chéo so sánh cleanDeckKey tránh lấy nhầm thẻ cùng bài
+ * - Trộn chéo ưu tiên theo cây thư mục (up, down): cùng thư mục -> thư mục con -> cha & anh em -> thư mục khác (C/)
+ *   + Duyệt từng tầng, chỉ xuống tầng tiếp theo khi chưa đủ crossCount; trong từng tầng ưu tiên thẻ có due nhỏ nhất
+ *   + Dự phòng đọc groupPath / folder / đường dẫn từ deck.id, so sánh cleanDeckKey tránh lấy nhầm thẻ cùng bài
+ * - Giữ nguyên trộn ngẫu nhiên thẻ ôn chéo với thẻ bài đang mở trong startDeck
  * - Hiện đúng nấc phụ SRS (vd: Lv1 1/2 -> Lv1 2/2) qua formatLevelBadge / getLevelLabel
  * - Fix autoPlayDelayMs (0-10000ms) & autoNextDelayMs khi mở modal / chuyển thẻ nhanh
  * - Fix chặn trùng thẻ khi card.deckId rỗng, race condition state.loading, mặc định shuffleOptions
@@ -111,6 +114,29 @@
       .normalize("NFC").trim().replace(/\\/g, "/").replace(/^\.\/+/, "")
       .replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "").replace(/^data\//i, "")
       .replace(/\.json$/i, "").replace(/^\/+|\/+$/g, "");
+  }
+
+  function getDeckFolderPath(deck) {
+    if (!deck) return "";
+    if (typeof deck.groupPath === "string") return normalizeFolderPath(deck.groupPath);
+    if (typeof deck.folder === "string") return normalizeFolderPath(deck.folder);
+    const ck = cleanDeckKey(deck.id || "");
+    const slashIdx = ck.lastIndexOf("/");
+    return slashIdx >= 0 ? normalizeFolderPath(ck.slice(0, slashIdx)) : "";
+  }
+
+  function getFolderDistance(targetFolder, candFolder) {
+    const tParts = targetFolder ? targetFolder.split("/").filter(Boolean) : [];
+    const cParts = candFolder ? candFolder.split("/").filter(Boolean) : [];
+    let common = 0;
+    const minLen = Math.min(tParts.length, cParts.length);
+    while (common < minLen && tParts[common] === cParts[common]) {
+      common += 1;
+    }
+    return {
+      up: tParts.length - common,
+      down: cParts.length - common,
+    };
   }
 
   function isDueCard(p, nowSec) {
@@ -475,44 +501,97 @@
     return shuffleArray([correctOpt].concat(distractors));
   }
 
+  /*
+   * Ưu tiên ôn chéo theo khoảng cách cây thư mục (up, down):
+   * - Đang ở A/    : cùng A (0,0) -> con A/B (0,1) -> cháu A/B/B1 (0,2) -> gốc data/ (1,0) -> thư mục khác C/ (1,1)
+   * - Đang ở A/B/  : cùng A/B (0,0) -> con A/B/* (0,1) -> cha A/ (1,0) -> anh em A/B2 (1,1) -> con anh em (1,2) -> gốc data/ (2,0) -> C/ (2,1)
+   * Duyệt tuần tự từng tầng: hết thẻ đến hạn ở tầng trên mà chưa đủ limit mới xuống tầng sau.
+   */
   function loadCrossDeckDueCards(excludeDeckId, limit, nowSec) {
     if (limit <= 0 || !App.data) return Promise.resolve([]);
     const excludeCk = cleanDeckKey(excludeDeckId);
     const targetDeck = App.data.getDeckById(excludeDeckId);
-    const targetFolder = targetDeck ? normalizeFolderPath(targetDeck.groupPath || "") : "";
+    const targetFolder = targetDeck
+      ? getDeckFolderPath(targetDeck)
+      : getDeckFolderPath({ id: excludeDeckId });
     const progByDeck = (App.storage && App.storage.getState().progress) || {};
     const statsOpts = getStatsOptions(nowSec);
 
-    const candidates = statsOpts.allDecks
+    const tierMap = new Map();
+    statsOpts.allDecks
       .filter((d) => cleanDeckKey(d.id) !== excludeCk)
-      .map((d) => ({
-        deck: d,
-        sameFolder: normalizeFolderPath(d.groupPath || "") === targetFolder,
-        stats: computeDeckStats(d, progByDeck, statsOpts),
-      }))
-      .filter((x) => x.stats.due > 0)
-      .sort((a, b) => (b.sameFolder !== a.sameFolder ? (b.sameFolder ? 1 : -1) : b.stats.due - a.stats.due))
-      .slice(0, 4);
+      .forEach((d) => {
+        const stats = computeDeckStats(d, progByDeck, statsOpts);
+        if (!stats || stats.due <= 0) return;
+        const candFolder = getDeckFolderPath(d);
+        const dist = getFolderDistance(targetFolder, candFolder);
+        const tierKey = dist.up + ":" + dist.down;
+        if (!tierMap.has(tierKey)) {
+          tierMap.set(tierKey, { up: dist.up, down: dist.down, items: [] });
+        }
+        tierMap.get(tierKey).items.push({ deck: d, dueCount: stats.due });
+      });
 
-    if (candidates.length === 0) return Promise.resolve([]);
+    const tiers = Array.from(tierMap.values()).sort((a, b) =>
+      a.up !== b.up ? a.up - b.up : a.down - b.down
+    );
+    if (tiers.length === 0) return Promise.resolve([]);
 
-    return App.data.loadMultipleDecks(candidates.map((c) => c.deck.id), false)
-      .then((results) => {
-        const duePool = [];
-        results.forEach((res) => {
-          const deck = App.data.getDeckById(res.deckId);
-          const deckName = deck ? deck.name : res.deckId;
-          (res.cards || []).forEach((card) => {
-            const p = App.data.getCardProgress(res.deckId, card);
-            if (isDueCard(p, nowSec)) {
-              duePool.push({ deckId: res.deckId, deckName, card, due: p.due, isCrossDeck: true });
-            }
+    const collected = [];
+    const seenCards = new Set();
+
+    function processTier(tierIdx) {
+      if (collected.length >= limit || tierIdx >= tiers.length) {
+        return Promise.resolve(collected.slice(0, limit));
+      }
+      const tier = tiers[tierIdx];
+      tier.items.sort((a, b) => b.dueCount - a.dueCount);
+      const deckIds = tier.items.map((x) => x.deck.id);
+
+      return App.data
+        .loadMultipleDecks(deckIds, false)
+        .then((results) => {
+          const tierDue = [];
+          (results || []).forEach((res) => {
+            if (!res) return;
+            const resCk = cleanDeckKey(res.deckId);
+            if (!resCk || resCk === excludeCk) return;
+            const deck = App.data.getDeckById(res.deckId);
+            const deckName = deck ? deck.name : res.deckId;
+            (res.cards || []).forEach((card) => {
+              if (!card) return;
+              const hasStableId = card.key != null || card.index != null;
+              const cardUniqueKey = hasStableId
+                ? resCk + "::" + (card.key != null ? String(card.key) : "idx:" + card.index)
+                : "";
+              if (cardUniqueKey && seenCards.has(cardUniqueKey)) return;
+
+              const p = App.data.getCardProgress(res.deckId, card);
+              if (isDueCard(p, nowSec)) {
+                if (cardUniqueKey) seenCards.add(cardUniqueKey);
+                tierDue.push({
+                  deckId: res.deckId,
+                  deckName,
+                  card,
+                  due: Number(p.due) || 0,
+                  isCrossDeck: true,
+                });
+              }
+            });
           });
-        });
-        duePool.sort((a, b) => a.due - b.due);
-        return duePool.slice(0, limit);
-      })
-      .catch(() => []);
+
+          // Trong từng tầng riêng biệt, ưu tiên thẻ quá hạn lâu nhất (due nhỏ nhất)
+          tierDue.sort((a, b) => a.due - b.due);
+          const need = limit - collected.length;
+          if (need > 0 && tierDue.length > 0) {
+            collected.push.apply(collected, tierDue.slice(0, need));
+          }
+          return processTier(tierIdx + 1);
+        })
+        .catch(() => processTier(tierIdx + 1));
+    }
+
+    return processTier(0);
   }
 
   function flushSyncIfDirty() {

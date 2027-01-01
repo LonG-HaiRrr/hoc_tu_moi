@@ -110,17 +110,129 @@
         </section>
 
         <div id="lobby-empty" class="empty-box hidden"></div>
+
                 <!-- Huong dan su dung (cuon ca trang) -->
         <section id="lobby-guide" class="panel guide-panel" aria-label="Hướng dẫn sử dụng">
           <h2 class="section-heading">Hướng dẫn sử dụng</h2>
           <div class="guide-content">
             <p><strong>1. Thư viện &amp; Ôn tập:</strong> Bấm vào thư mục để đi sâu, bấm vào bài học để bắt đầu quiz. Dùng ô tìm kiếm, sắp xếp hoặc bật <em>Chỉ bài đến hạn</em> để lọc nhanh.</p>
-            <p><strong>2. Thang SRS 9 bậc / 16 nấc:</strong> Gồm Lv0, Lv1–3, Lv5–6, Lv8–10 (các bậc giữa có 2 bước <code>1/2</code> và <code>2/2</code>). Vào <strong>Tiến độ</strong> để lọc từng từ, nghe TTS, sửa mặt trước/sau hoặc đổi bậc thủ công.</p>
+
+            <!-- Muc 2: Giai thich chi tiet 9 bac / 16 nac & 2 nhanh SRS -->
+
+                          <div class="setting-card-label">
+                <span class="label-sky">2. Thang SRS 9 bậc / 16 nấc</span>
+              </div>
+
+              <p><strong>- 2.1 Vậy 9 bậc là gì?</strong> Hệ thống chia mức độ ghi nhớ thành 9 bậc (bỏ qua <code>Lv4</code> và <code>Lv7</code>):</p>
+              <div class="word-row-top" aria-label="Danh sách 9 bậc SRS">
+                <span class="lv-badge lv-0">Lv0</span>
+                <span>→</span>
+                <span class="lv-badge lv-1">Lv1</span>
+                <span>→</span>
+                <span class="lv-badge lv-2">Lv2</span>
+                <span>→</span>
+                <span class="lv-badge lv-3">Lv3</span>
+                <span>→</span>
+                <span class="lv-badge lv-5">Lv5</span>
+                <span>→</span>
+                <span class="lv-badge lv-6">Lv6</span>
+                <span>→</span>
+                <span class="lv-badge lv-8">Lv8</span>
+                <span>→</span>
+                <span class="lv-badge lv-9">Lv9</span>
+                <span>→</span>
+                <span class="lv-badge lv-10">Lv10</span>
+              </div>
+
+              <div class="guide-content">
+                <p><strong>- 2.1 Thế còn 16 nấc là gì?</strong> Là tổng số bước nhỏ từ lúc chưa học đến khi thành thạo:</p>
+                <div class="word-row-top">
+                  <span>•</span>
+                  <span class="lv-badge lv-0">Lv0</span>
+                  <span>(chưa học): <strong>1 nấc</strong></span>
+                </div>
+                <div class="word-row-top">
+                  <span>• 7 bậc giữa (<code>Lv1</code>, <code>Lv2</code>, <code>Lv3</code>, <code>Lv5</code>, <code>Lv6</code>, <code>Lv8</code>, <code>Lv9</code>): mỗi bậc có 2 bước <code>1/2</code> và <code>2/2</code> → <strong>14 nấc</strong></span>
+                </div>
+                <div class="word-row-top">
+                  <span>•</span>
+                  <span class="lv-badge lv-10">Lv10</span>
+                  <span>(thành thạo / tối đa): <strong>1 nấc</strong></span>
+                </div>
+                <span class="folder-sub">Tổng cộng: <code>1 + 7 × 2 + 1 = 16 nấc</code></span>
+                <span class="folder-sub"> Lv0: Mới / Chưa học
+Lv1: 1/2 = 20p, 2/2 = 25p
+Lv2: 1/2 = 30p, 2/2 = 45p
+Lv3: 1/2 = 1h, 2/2 = 6h
+Lv5: 1/2 = 1 ngày, 2/2 = 1.5 ngày
+Lv6: 1/2 = 3 ngày, 2/2 = 3.5 ngày
+Lv8: 1/2 = 5 ngày, 2/2 = 5.5 ngày
+Lv9: 1/2 = 8 ngày, 2/2 = 9 ngày
+Lv10: khởi điểm 10 ngày (mỗi lần đúng tiếp theo cộng thêm +2 ngày)</span>
+              </div>
+
+              <div class="settings-grid-2">
+                <div class="settings-group group-sync">
+                  <div class="setting-card-label">
+                    <span class="label-emerald">Nhánh 1: Luôn đúng (chưa từng sai)</span>
+                  </div>
+                  <p>Từ mới <code>Lv0</code> → trả lời đúng ngay: nhảy thẳng lên <code>Lv2 2/2</code>.</p>
+                  <p>Nếu tiếp tục luôn đúng, sẽ lên thẳng từng bậc chính qua các mốc còn lại:</p>
+                  <div class="word-row-top">
+                    <span class="lv-badge lv-2">Lv2 2/2</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-3">Lv3 2/2</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-5">Lv5 2/2</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-6">Lv6 2/2</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-8">Lv8 2/2</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-9">Lv9 2/2</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-10">Lv10 2/2</span>
+                  </div>
+                  <span class="folder-sub">Đạt Lv10 = thành thạo.</span>
+                </div>
+
+                <div class="settings-group card-amber">
+                  <div class="setting-card-label">
+                    <span class="label-amber">Nhánh 2: Đúng khi đã từng sai (≥ 1 lần)</span>
+                  </div>
+                  <p>Khi trả lời sai: bị đưa về nhịp ôn ngắn / nấc thấp để củng cố.</p>
+                  <p>Khi đúng lại: <strong>không nhảy cóc</strong>, phải đi tuần tự từng part (<code>1/2</code> → <code>2/2</code>) rồi mới sang bậc kế tiếp:</p>
+                  <div class="word-row-top">
+                    <span class="lv-badge lv-0">Lv0</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-1">Lv1 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-2">Lv2 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-3">Lv3 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-5">Lv5 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-6">Lv6 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-8">Lv8 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-9">Lv9 (1/2→2/2)</span>
+                    <span>→</span>
+                    <span class="lv-badge lv-10">Lv10</span>
+                  </div>
+                </div>
+              </div>
+
+              <span class="folder-sub">Vào <strong>Tiến độ</strong> để lọc từng từ theo bậc, nghe TTS, sửa mặt trước/sau hoặc đổi bậc thủ công.</span>
+            
+
             <p><strong>3. Phím tắt khi làm bài:</strong> <code>1–4</code> chọn đáp án, <code>R</code> nghe phát âm, <code>E</code> sửa từ, <code>Esc</code> thoát/đóng hộp thoại. Ấn giữ chữ/dòng phụ để phóng to.</p>
             <p><strong>4. Nhập dữ liệu &amp; Học thử:</strong> Bấm <strong>Nhập</strong> để dán Tab/CSV/Quizlet/JSON. Dùng <strong>Học thử</strong> để test không lưu tiến độ, hoặc <strong>Lưu file</strong> để thêm vào thư viện và tải JSON.</p>
             <p><strong>5. Đồng bộ Google Sheets &amp; Backup:</strong> Cấu hình URL Web App trong <strong>Cài đặt</strong>, dùng <em>Kéo / Đồng bộ</em>, <em>Đẩy toàn bộ</em> hoặc <em>Xuất/Nhập backup</em> JSON định kỳ.</p>
           </div>
         </section>
+
 
       </main>
     </section>
