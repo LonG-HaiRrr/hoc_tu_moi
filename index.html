@@ -237,6 +237,60 @@
             <p><strong>3. Phím tắt khi làm bài:</strong> <code>1–4</code> chọn đáp án, <code>R</code> nghe phát âm, <code>E</code> sửa từ, <code>Esc</code> thoát/đóng hộp thoại. Ấn giữ chữ/dòng phụ để phóng to.</p>
             <p><strong>4. Nhập dữ liệu &amp; Học thử:</strong> Bấm <strong>Nhập</strong> để dán Tab/CSV/Quizlet/JSON. Dùng <strong>Học thử</strong> để test không lưu tiến độ, hoặc <strong>Lưu file</strong> để thêm vào thư viện và tải JSON.</p>
             <p><strong>5. Đồng bộ Google Sheets &amp; Backup:</strong> Cấu hình URL Web App trong <strong>Cài đặt</strong>, dùng <em>Kéo / Đồng bộ</em>, <em>Đẩy toàn bộ</em> hoặc <em>Xuất/Nhập backup</em> JSON định kỳ.</p>
+            
+                        <div class="setting-card-label">
+              <span class="label-sky">6. Số lượng &amp; cách hoạt động khi "Trộn thêm từ đến hạn bài khác" (Ôn chéo)</span>
+            </div>
+
+            <div class="guide-content">
+              <p><strong>• Số lượng:</strong> Chỉnh từ <code>0–10</code> thẻ trong <strong>Cài đặt</strong> (mặc định <code>4</code>; đặt <code>0</code> để tắt). Số thẻ này được <strong>cộng thêm</strong> vào phiên học chứ không trừ bớt bài đang mở.</p>
+              <span class="folder-sub">Ví dụ: cài <em>Số thẻ học mỗi vòng</em> = <code>20</code> và <em>Trộn thêm</em> = <code>4</code> → tối đa <strong>24 thẻ</strong>. Nếu các bài khác không đủ từ đến hạn thì lấy ít hơn.</span>
+
+              <p><strong>• Điều kiện lấy thẻ:</strong> Chỉ lấy từ <strong>đã đến hạn ôn</strong> (từ <code>Lv1</code> trở lên) ở <em>bài khác</em> khi bấm học trực tiếp từng bài — không áp dụng khi ôn riêng <em>Từ mới / Đến hạn / Toàn bài / Thư mục</em>. Lấy xong sẽ <strong>trộn ngẫu nhiên</strong> cùng bài đang học và gắn nhãn <span class="badge badge-cross">Ôn chéo • Tên bài</span>.</p>
+
+              <p><strong>• Thứ tự ưu tiên (gần trước, xa sau):</strong> Hệ thống chỉ chuyển sang bậc tiếp theo khi bậc trên đã hết sạch từ đến hạn mà vẫn chưa đủ số lượng. Trong cùng một bậc, từ <strong>quá hạn lâu hơn</strong> sẽ được ưu tiên trước.</p>
+
+              <div style="margin:8px 0 12px;padding:10px 12px;border-radius:10px;border:1px solid #2e2e36;background:#141418;">
+                <div style="font-size:0.78rem;color:#a1a1aa;margin-bottom:6px;">Sơ đồ cây thư mục hiện tại (để dễ hình dung 2 ví dụ bên dưới):</div>
+                <pre style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.78rem;line-height:1.65;color:#d4d4d8;white-space:pre;overflow-x:auto;">data/
+├── <span style="color:#4ade80;font-weight:700;">A/</span>                    ← <span style="color:#4ade80;font-weight:700;">Ví dụ 1 (Folder cha)</span> 
+│   ├── A_1, A_2 ...
+│   ├── <span style="color:#fbbf24;font-weight:700;">B/</span>                ← <span style="color:#fbbf24;font-weight:700;">Ví dụ 2 (Folder con)</span>
+│   │   └── B_1, B_2 ...
+│   └──  <span style="color:#df0505;font-weight:700;">C/</span>               ← <span style="color:#df0505;font-weight:700;">Anh em của B</span> 
+│       └── C_1, C_2 ...
+├── <span style="color:#7dd3fc;font-weight:700;">kanji/</span>                ← <span style="color:#7dd3fc;font-weight:700;">Folder khác</span> 
+│   └── kanji 26 27, kanji 28 ...
+└── <span style="color:#ba06eb;font-weight:700;">(bài lẻ đặt thẳng ngoài data/, nếu có)</span> </pre>
+              </div>
+
+              <div class="settings-grid-2">
+                <div class="settings-group group-sync">
+                  <div class="setting-card-label">
+                    <span class="label-emerald">Ví dụ 1: Học 1 bài trong thư mục cha (<code>A/</code>) - VD: A_2</span>
+                  </div>
+                  <p>1. Bài khác cùng thư mục <code>A/</code> VD: A_1,A_3</p>
+                  <p>2. Thư mục con (<code>B/</code>, <code>C/</code>…) — <em>con trước, cháu sau</em></p>
+                  <p>3. Bài lẻ đặt thẳng ngoài <code>data/</code> <em>(nếu có)</em></p>
+                  <p>4. Thư mục khác (ví dụ <code>kanji/</code>)</p>    
+                </div>
+
+                <div class="settings-group card-amber">
+                  <div class="setting-card-label">
+                    <span class="label-amber">Ví dụ 2: Học 1 bài trong thư mục con (<code>A/B/</code>) - VD: B_2 </span>
+                  </div>
+                  <p>1. Bài khác cùng <code>B/</code> VD: B_1,B_3</p>
+                  <p>2. Thư mục con bên trong <code>B/</code> <em>(nếu có)</em></p>
+                  <p>3. Lên thư mục cha <code>A/</code></p>
+                  <p><span style="color:#df0505;font-weight:700;">4. Thư mục Anh em của B</span>  <code>A/C/</code></p>
+                  <p>5. Bài lẻ ngoài <code>data/</code> → Folder khác (ví dụ <code>kanji/</code>)</p>
+                </div>
+              </div>
+
+              <span class="folder-sub">Ghi nhớ nhanh: <strong>Cùng thư mục → thư mục con → thư mục cha &amp; anh em → thư mục khác</strong>.</span>
+            </div>
+
+
           </div>
         </section>
       </main>
