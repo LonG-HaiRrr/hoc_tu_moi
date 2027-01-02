@@ -1,0 +1,106 @@
+[
+  {
+    "front": "荷物",
+    "back": "にもつ\nHành lý, đồ đạc | HV: HÀ VẬT (荷: gánh/hành lý; 物: vật). [Danh từ] Đồ đạc mang theo khi đi xa hoặc kiện hàng gửi bưu điện. [Buổi 32 · 荷]"
+  },
+  {
+    "front": "手荷物",
+    "back": "てにもつ\nHành lý xách tay | HV: THỦ HÀ VẬT (手: tay; 荷: đồ; 物: vật). [Danh từ] Hành lý mang trực tiếp lên khoang máy bay/tàu. [Buổi 32 · 荷]"
+  },
+  {
+    "front": "放送",
+    "back": "ほうそう\nPhát thanh, phát sóng | HV: PHÓNG TỐNG (放: thả/phát; 送: gửi đi). [Danh từ / する] Truyền âm thanh, hình ảnh qua đài/TV (vd: 放送局 đài phát sóng). [Buổi 32 · 送]"
+  },
+  {
+    "front": "送別会",
+    "back": "そうべつかい\nTiệc chia tay | HV: TỐNG BIỆT HỘI (送: tiễn; 別: biệt; 会: tiệc). [Danh từ] Buổi liên hoan tiễn ai đó chuyển công tác, về nước, nghỉ việc. [Buổi 32 · 送]"
+  },
+  {
+    "front": "送る",
+    "back": "おくる\nGửi, tiễn | HV: TỐNG. [Động từ - nhóm 1] Gửi thư/hàng/tiền (メールを送る) hoặc đưa tiễn ai đó. [Buổi 32 · 送]"
+  },
+  {
+    "front": "見送る",
+    "back": "みおくる\nĐưa tiễn | HV: KIẾN TỐNG (見: nhìn; 送: tiễn). [Động từ - nhóm 1] Tiễn ai đó đi xa (ra ga, sân bay) hoặc nghĩa bóng là tạm gác/bỏ qua. [Buổi 32 · 送]"
+  },
+  {
+    "front": "お宅",
+    "back": "おたく\nNhà (của anh/chị) | HV: TRẠCH (thêm お). [Danh từ] Cách gọi lịch sự nhà người khác; cũng dùng làm đại từ lịch sự \"bạn/anh/chị\". [Buổi 32 · 宅]"
+  },
+  {
+    "front": "帰宅",
+    "back": "きたく\nVề nhà | HV: QUY TRẠCH (帰: về; 宅: nhà). [Danh từ / する] Trang trọng hơn 家に帰る (vd: 帰宅時間 giờ tan tầm về nhà). [Buổi 32 · 宅]"
+  },
+  {
+    "front": "自宅",
+    "back": "じたく\nNhà riêng, nhà mình | HV: TỰ TRẠCH (自: mình; 宅: nhà). [Danh từ] Nơi ở riêng của bản thân (khác 会社 hoặc 実家 nhà bố mẹ đẻ). [Buổi 32 · 宅]"
+  },
+  {
+    "front": "住宅",
+    "back": "じゅうたく\nNhà ở, khu dân cư | HV: TRÚ TRẠCH (住: sống; 宅: nhà). [Danh từ] Công trình nhà để ở (vd: 住宅地 khu dân cư). [Buổi 32 · 宅]"
+  },
+  {
+    "front": "急に",
+    "back": "きゅうに\nĐột nhiên, bỗng dưng | HV: CẤP. [Phó từ] Diễn tả sự việc xảy ra bất ngờ không báo trước (vd: 急に雨が降る). [Buổi 32 · 急]"
+  },
+  {
+    "front": "急行",
+    "back": "きゅうこう\nTàu tốc hành | HV: CẤP HÀNH (急: nhanh/gấp; 行: đi). [Danh từ] Loại tàu chỉ dừng ở các ga lớn (nhanh hơn 各駅停車, chậm hơn 特急). [Buổi 32 · 急]"
+  },
+  {
+    "front": "救急車",
+    "back": "きゅうきゅうしゃ\nXe cứu thương | HV: CẤP CỨU XA (救急: cấp cứu; 車: xe). [Danh từ] Xe cấp cứu y tế (gọi số 119 tại Nhật). [Buổi 32 · 急]"
+  },
+  {
+    "front": "急ぐ",
+    "back": "いそぐ\nVội vàng, khẩn trương | HV: CẤP. [Động từ - nhóm 1] Di chuyển hoặc làm việc nhanh lên vì sắp trễ. [Buổi 32 · 急]"
+  },
+  {
+    "front": "時速",
+    "back": "じそく\nTốc độ tính theo giờ (km/h) | HV: THỜI TỐC (時: giờ; 速: tốc độ). [Danh từ] Đơn vị vận tốc (vd: 時速60キロ 60 km/h). [Buổi 32 · 速]"
+  },
+  {
+    "front": "速度",
+    "back": "そくど\nTốc độ, vận tốc | HV: TỐC ĐỘ (速: nhanh; 度: mức độ). [Danh từ] Tốc độ chuyển động hoặc tốc độ mạng, xử lý. [Buổi 32 · 速]"
+  },
+  {
+    "front": "速い",
+    "back": "はやい\nNhanh (tốc độ) | HV: TỐC. [Tính từ い] Nhanh về vận tốc/tiến độ. Phân biệt với 早い (sớm về thời gian). [Buổi 32 · 速]"
+  },
+  {
+    "front": "遅刻",
+    "back": "ちこく\nĐi muộn, trễ giờ | HV: TRÌ KHẮC (遅: muộn; 刻: giờ giấc). [Danh từ / する] Đến muộn giờ học hoặc giờ làm (lưu ý: PDF ghi nhầm Buổi chiều). [Buổi 32 · 遅]"
+  },
+  {
+    "front": "遅い",
+    "back": "おそい\nChậm, muộn | HV: TRÌ. [Tính từ い] Chậm về tốc độ (trái nghĩa 速い) hoặc muộn về thời gian (trái nghĩa 早い). [Buổi 32 · 遅]"
+  },
+  {
+    "front": "電車に乗り遅れる",
+    "back": "でんしゃにのりおくれる\nLỡ tàu điện | HV: ĐIỆN XA THỪA TRÌ. [Cụm động từ] Cụm ～に乗り遅れる: bị nhỡ/lỡ chuyến tàu, xe buýt, máy bay. [Buổi 32 · 遅]"
+  },
+  {
+    "front": "会社に遅れる",
+    "back": "かいしゃにおくれる\nĐến công ty muộn | HV: HỘI XÃ TRÌ. [Cụm động từ] Cụm ～に遅れる: bị trễ giờ hẹn/làm/học. [Buổi 32 · 遅]"
+  },
+  {
+    "front": "重要な",
+    "back": "じゅうような\nQuan trọng, trọng yếu | HV: TRỌNG YẾU (重: nặng/chính; 要: cần thiết). [Tính từ な] Mang tính then chốt, thiết yếu (vd: 重要な会議). [Buổi 32 · 重]"
+  },
+  {
+    "front": "体重",
+    "back": "たいじゅう\nCân nặng (cơ thể) | HV: THỂ TRỌNG (体: cơ thể; 重: nặng). [Danh từ] Trọng lượng cơ thể (vd: 体重が増える tăng cân). [Buổi 32 · 重]"
+  },
+  {
+    "front": "重い",
+    "back": "おもい\nNặng | HV: TRỌNG. [Tính từ い] Nặng về khối lượng hoặc nghĩa bóng là bệnh nặng, trách nhiệm nặng. Trái nghĩa: 軽い. [Buổi 32 · 重]"
+  },
+  {
+    "front": "軽食",
+    "back": "けいしょく\nBữa ăn nhẹ | HV: KHINH THỰC (軽: nhẹ; 食: ăn). [Danh từ] Đồ ăn nhẹ lót dạ (bánh mì, salad, súp...). [Buổi 32 · 軽]"
+  },
+  {
+    "front": "軽い",
+    "back": "かるい\nNhẹ | HV: KHINH. [Tính từ い] Nhẹ về cân nặng hoặc mức độ nhẹ (bệnh nhẹ, chấn thương nhẹ). Trái nghĩa: 重い. [Buổi 32 · 軽]"
+  }
+]

@@ -1,8 +1,8 @@
 // File tự động sinh bởi code_python_tudongcapnhat_baihoc.py
 window.DECK_INDEX = {
-  "generatedAt": 1798552533,
-  "generatedAtIso": "2026-12-29T13:55:33Z",
-  "totalDecks": 26,
+  "generatedAt": 1798903695,
+  "generatedAtIso": "2027-01-02T15:28:15Z",
+  "totalDecks": 28,
   "decks": [
     {
       "id": "kanji/kanji 26 27",
@@ -13,9 +13,9 @@ window.DECK_INDEX = {
       "relPath": "kanji/kanji 26 27.json",
       "file": "kanji/kanji 26 27.json",
       "count": 47,
-      "updatedAt": 1798552533,
+      "updatedAt": 1798686183,
       "hash": "dfe66e7c",
-      "version": "1798552533-dfe66e7c"
+      "version": "1798686183-dfe66e7c"
     },
     {
       "id": "kanji/kanji 28",
@@ -68,6 +68,32 @@ window.DECK_INDEX = {
       "updatedAt": 1798453184,
       "hash": "646a5672",
       "version": "1798453184-646a5672"
+    },
+    {
+      "id": "kanji/kanji 32",
+      "name": "kanji 32",
+      "title": "kanji 32",
+      "folder": "kanji",
+      "path": "data/kanji/kanji 32.json",
+      "relPath": "kanji/kanji 32.json",
+      "file": "kanji/kanji 32.json",
+      "count": 26,
+      "updatedAt": 1798903610,
+      "hash": "bf675b4b",
+      "version": "1798903610-bf675b4b"
+    },
+    {
+      "id": "kanji/kanji_33",
+      "name": "kanji 33",
+      "title": "kanji 33",
+      "folder": "kanji",
+      "path": "data/kanji/kanji_33.json",
+      "relPath": "kanji/kanji_33.json",
+      "file": "kanji/kanji_33.json",
+      "count": 19,
+      "updatedAt": 1798903668,
+      "hash": "2c5fdbc6",
+      "version": "1798903668-2c5fdbc6"
     },
     {
       "id": "nihongo/riki 26-40",
