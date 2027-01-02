@@ -362,7 +362,7 @@
     return Number.isFinite(num) ? num > 0 : false;
   }
 
-  // Cập nhật trạng thái SRS theo đúng 16 nấc (khóa cứng sàn tối thiểu Lv1 1/2 sau khi đã học)
+  // Cập nhật trạng thái SRS theo đúng 16 nấc (2 nhánh đúng + sai lùi 2 nấc, giữ sàn Lv1 1/2)
   function applyAnswer(rawEntry, isCorrect, options) {
     const opts = options || {};
     const now = getNowSec(opts.nowSec);
@@ -382,11 +382,24 @@
       ease = utils.round4(utils.clamp(ease + 0.05, 1.3, 4.0));
       hard = false;
 
-      if (prev.lv === 0) {
-        // Từ mới trả lời đúng ngay lần đầu: nhảy sang Lv2 1/2 (30p)
-        nextIdx = getStepIndex(2, 1);
+      const neverWrong = prev.wrongCount === 0 && prev.lapses === 0;
+      if (neverWrong) {
+        if (prev.lv === 0) {
+          // Chưa từng sai: từ mới Lv0 nhảy thẳng lên Lv2 2/2 (45p)
+          nextIdx = getStepIndex(2, 2);
+        } else {
+          // Chưa từng sai: nhảy thẳng lên bậc chính kế tiếp ở bước 2/2 (tới Lv10 thì rep = 0)
+          const lvPos = LEARNED_LEVELS.indexOf(prev.lv);
+          if (lvPos >= 0 && lvPos < LEARNED_LEVELS.length - 1) {
+            const targetLv = LEARNED_LEVELS[lvPos + 1];
+            nextIdx = getStepIndex(targetLv, targetLv === 10 ? 0 : 2);
+          } else {
+            // Giữ Lv10, cộng thêm 2 ngày mỗi lần đúng
+            nextIdx = STEPS.length - 1;
+          }
+        }
       } else if (curIdx < STEPS.length - 1) {
-        // Tiến đúng 1 nấc trong thang 16 nấc (không bao giờ nhảy cóc)
+        // Đã từng sai (>= 1 lần): đi tuần tự từng nấc (1/2 -> 2/2), không nhảy cóc
         nextIdx = curIdx + 1;
       } else {
         // Giữ Lv10, cộng thêm 2 ngày mỗi lần đúng
@@ -400,8 +413,8 @@
       if (prev.lv === 0) {
         nextIdx = 1; // Lv1 1/2
       } else {
-        // Lùi đúng 1 nấc trong thang 16 nấc, giữ sàn tối thiểu Lv1 1/2 (idx = 1)
-        nextIdx = Math.max(1, curIdx - 1);
+        // Lùi 2 nấc trong thang 16 nấc, giữ sàn tối thiểu Lv1 1/2 (idx = 1)
+        nextIdx = Math.max(1, curIdx - 2);
       }
       hard = STEPS[nextIdx].lv < 3;
     }

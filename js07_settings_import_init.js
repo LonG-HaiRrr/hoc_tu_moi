@@ -3,6 +3,9 @@
  * - Khởi động toàn bộ ứng dụng & tự động đồng bộ an toàn (startup / online / visibilitychange)
  * - Giữ đúng tỷ lệ favicon 1:1 (logo.png -> fallback logo_trangchu.png)
  * - Điều khiển #settings-modal và #import-modal
+ * - Ép giới hạn min="0", max="50", step="1" cho thanh trộn ôn chéo (#set-cross-count) và nghe cả input + change
+ * - Gắn fallback mở #settings-modal và #import-modal cho nút ngoài sảnh (#btn-open-settings, #btn-open-import)
+ * - Bọc try/catch từng init() trong bootstrap để lỗi 1 module không làm liệt nút khác
  * - Bọc an toàn gọi App.lobby.updateSyncBadge / App.progress.refresh / App.srs.emptyEntry
  * - Cách ly hoàn toàn tiến độ khi bấm "Học thử" (kèm đồng bộ trường kana/kanji/cardKey)
  */
@@ -104,6 +107,13 @@
     const wanted = String(value || fallback || "");
     const ok = Array.from(selectEl.options).some((opt) => opt.value === wanted);
     selectEl.value = ok ? wanted : fallback;
+  }
+
+  function enforceCrossCountBounds(inputEl) {
+    if (!inputEl) return;
+    inputEl.min = "0";
+    inputEl.max = "50";
+    inputEl.step = "1";
   }
 
   /* ==================== TÙY CHỌN GIAO DIỆN & FAVICON ==================== */
@@ -639,8 +649,22 @@
     if (els.quizMode) els.quizMode.value = s.quizMode;
     if (els.sessionSize) els.sessionSize.value = s.sessionSize;
     if (els.collapseNotes) els.collapseNotes.checked = readCollapseNotesPref();
-    if (els.crossCount) els.crossCount.value = String(s.crossCount);
-    if (els.crossCountVal) els.crossCountVal.textContent = String(s.crossCount);
+
+    const safeCross = Math.round(
+      utils.clamp(
+        s.crossCount === undefined || s.crossCount === null || s.crossCount === ""
+          ? 4
+          : s.crossCount,
+        0,
+        50
+      )
+    );
+    if (els.crossCount) {
+      enforceCrossCountBounds(els.crossCount);
+      els.crossCount.value = String(safeCross);
+    }
+    if (els.crossCountVal) els.crossCountVal.textContent = String(safeCross);
+
     if (els.shuffleOptions) {
       els.shuffleOptions.checked = Boolean(s.shuffleOptions);
     }
@@ -829,11 +853,19 @@
       });
     }
     if (els.crossCount) {
-      els.crossCount.addEventListener("input", () => {
-        const val = Number(els.crossCount.value);
+      enforceCrossCountBounds(els.crossCount);
+      const onCrossCountUpdate = () => {
+        const raw = els.crossCount.value;
+        const val =
+          raw === "" || raw === null || raw === undefined
+            ? 0
+            : Math.round(utils.clamp(raw, 0, 50));
+        if (String(val) !== String(raw)) els.crossCount.value = String(val);
         if (els.crossCountVal) els.crossCountVal.textContent = String(val);
         App.storage.updateSettings({ crossCount: val });
-      });
+      };
+      els.crossCount.addEventListener("input", onCrossCountUpdate);
+      els.crossCount.addEventListener("change", onCrossCountUpdate);
     }
     if (els.shuffleOptions) {
       els.shuffleOptions.addEventListener("change", () => {
@@ -1581,9 +1613,42 @@
     }
   }
 
+  /* ==================== FALLBACK MỞ MODAL NGOÀI SẢNH ==================== */
+
+  function bindLobbyModalFallbacks() {
+    if (document.body && document.body.dataset.lobbyModalFallback === "1") return;
+    if (document.body) document.body.dataset.lobbyModalFallback = "1";
+
+    document.addEventListener("click", (ev) => {
+      if (!ev.target || typeof ev.target.closest !== "function") return;
+
+      const btnSettings = ev.target.closest("#btn-open-settings");
+      if (btnSettings) {
+        const modal = document.getElementById("settings-modal");
+        if (modal && modal.classList.contains("hidden")) {
+          if (App.quiz && typeof App.quiz.pauseTimers === "function") {
+            App.quiz.pauseTimers();
+          }
+          ui.openModal("settings-modal");
+        }
+        return;
+      }
+
+      const btnImport = ev.target.closest("#btn-open-import");
+      if (btnImport) {
+        const modal = document.getElementById("import-modal");
+        if (modal && modal.classList.contains("hidden")) {
+          ui.openModal("import-modal");
+        }
+      }
+    });
+  }
+
   /* ==================== TỰ ĐỘNG CẬP NHẬT FORM KHI MỞ MODAL ==================== */
 
   function hookOpenModalRefresh() {
+    if (ui._openModalRefreshHooked) return;
+    ui._openModalRefreshHooked = true;
     const origOpen = ui.openModal;
     ui.openModal = function (modalId) {
       if (modalId === "settings-modal") populateSettingsForm();
@@ -1597,6 +1662,7 @@
   function runBackgroundSyncOnStartup() {
     const st = App.storage.getState();
     if (!st.settings.autoSync || !App.storage.getEffectiveSyncUrl()) return;
+    if (!App.data || typeof App.data.syncNow !== "function") return;
     App.data.syncNow({ full: false }).catch((err) => {
       console.warn("[Startup Sync]", err && err.message ? err.message : err);
     });
@@ -1612,7 +1678,12 @@
 
     window.addEventListener("online", () => {
       const st = App.storage.getState();
-      if (st.settings.autoSync && App.storage.getEffectiveSyncUrl()) {
+      if (
+        st.settings.autoSync &&
+        App.storage.getEffectiveSyncUrl() &&
+        App.data &&
+        typeof App.data.syncNow === "function"
+      ) {
         App.data.syncNow({ full: false }).catch(() => {});
       }
     });
@@ -1626,7 +1697,9 @@
         if (
           hasDirty &&
           st.settings.autoSync &&
-          App.storage.getEffectiveSyncUrl()
+          App.storage.getEffectiveSyncUrl() &&
+          App.data &&
+          typeof App.data.syncNow === "function"
         ) {
           App.data.syncNow({ full: false }).catch(() => {});
         }
@@ -1644,14 +1717,37 @@
     hookOpenModalRefresh();
     bindSettingsModal();
     bindImportModal();
+    bindLobbyModalFallbacks();
     bindGlobalEvents();
 
     if (App.edit && typeof App.edit.bindEditModalEvents === "function") {
-      App.edit.bindEditModalEvents();
+      try {
+        App.edit.bindEditModalEvents();
+      } catch (err) {
+        console.error("[Bootstrap] App.edit.bindEditModalEvents error:", err);
+      }
     }
-    if (App.lobby) App.lobby.init();
-    if (App.progress) App.progress.init();
-    if (App.quiz) App.quiz.init();
+    if (App.lobby && typeof App.lobby.init === "function") {
+      try {
+        App.lobby.init();
+      } catch (err) {
+        console.error("[Bootstrap] App.lobby.init error:", err);
+      }
+    }
+    if (App.progress && typeof App.progress.init === "function") {
+      try {
+        App.progress.init();
+      } catch (err) {
+        console.error("[Bootstrap] App.progress.init error:", err);
+      }
+    }
+    if (App.quiz && typeof App.quiz.init === "function") {
+      try {
+        App.quiz.init();
+      } catch (err) {
+        console.error("[Bootstrap] App.quiz.init error:", err);
+      }
+    }
 
     updateHeaderSyncBadge();
     ui.showScreen("screen-lobby");

@@ -3,9 +3,10 @@
  * - CFG (khóa localStorage, DEFAULT_SYNC_URL, GITHUB_URL, cỡ chữ, bảng font, giới hạn SRS, SUBSTEP_LEVELS đủ 7 bậc)
  * - utils (làm tròn 4 chữ số thập phân, chuẩn hóa Unix giây, NFC, xuống dòng, cleanDeckKey, lọc URL,
  *          normalizeSubstepRep, formatLevelStep, getDefaultIntervalDays cho đủ 16 nấc Lv0..Lv10)
- * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold, progress đúng 10 trường Code.gs + gộp khóa cleanDeckKey,
- *              wordEdits, customDecks)
- * - storage (loadState, saveState, dirtyDecks, backup/export, luôn lấy trực tiếp DEFAULT_SYNC_URL)
+ * - normalize (chuẩn hóa settings gồm autoPlayDelayMs/font/bold/crossCount 0-50 an toàn null/rỗng,
+ *              progress đúng 10 trường Code.gs + gộp khóa cleanDeckKey, wordEdits, customDecks)
+ * - storage (loadState, saveState, updateSettings phát sự kiện app:settings-updated, dirtyDecks, backup/export,
+ *            luôn lấy trực tiếp DEFAULT_SYNC_URL)
  * - ui (toast, escapeHtml, formatRelativeTime, cỡ chữ + font/độ đậm dòng 1 & 2, chuyển màn hình, modal, hiện URL mặc định)
  */
 (function () {
@@ -80,6 +81,11 @@
       fsMeanNote: [2, 24],
     },
   };
+
+  function hasNumVal(val) {
+    if (val === undefined || val === null || val === "") return false;
+    return Number.isFinite(Number(val));
+  }
 
   const utils = {
     nowSec() {
@@ -305,7 +311,7 @@
     const rawCross =
       src.crossCount !== undefined ? src.crossCount : src.crossDeckCount;
     base.crossCount = Math.round(
-      utils.clamp(rawCross !== undefined ? rawCross : base.crossCount, 0, 10)
+      utils.clamp(hasNumVal(rawCross) ? rawCross : base.crossCount, 0, 50)
     );
 
     const rawShuffle =
@@ -318,20 +324,22 @@
     base.autoPlayAudio =
       rawAutoPlay !== undefined ? Boolean(rawAutoPlay) : base.autoPlayAudio;
 
-    const rawAutoPlayDelay =
-      src.autoPlayDelayMs !== undefined &&
-      src.autoPlayDelayMs !== null &&
-      src.autoPlayDelayMs !== ""
-        ? src.autoPlayDelayMs
-        : base.autoPlayDelayMs;
-    base.autoPlayDelayMs = Math.round(utils.clamp(rawAutoPlayDelay, 0, 10000));
+    base.autoPlayDelayMs = Math.round(
+      utils.clamp(
+        hasNumVal(src.autoPlayDelayMs)
+          ? src.autoPlayDelayMs
+          : base.autoPlayDelayMs,
+        0,
+        10000
+      )
+    );
 
     base.autoNext =
       src.autoNext !== undefined ? Boolean(src.autoNext) : base.autoNext;
 
     base.autoNextDelayMs = Math.round(
       utils.clamp(
-        src.autoNextDelayMs !== undefined
+        hasNumVal(src.autoNextDelayMs)
           ? src.autoNextDelayMs
           : base.autoNextDelayMs,
         250,
@@ -341,7 +349,7 @@
 
     base.ttsRate = Number(
       utils
-        .clamp(src.ttsRate !== undefined ? src.ttsRate : base.ttsRate, 0.6, 1.5)
+        .clamp(hasNumVal(src.ttsRate) ? src.ttsRate : base.ttsRate, 0.6, 1.5)
         .toFixed(2)
     );
 
@@ -358,28 +366,28 @@
 
     base.fsQMain = Math.round(
       utils.clamp(
-        src.fsQMain !== undefined ? src.fsQMain : base.fsQMain,
+        hasNumVal(src.fsQMain) ? src.fsQMain : base.fsQMain,
         CFG.FONT_LIMITS.fsQMain[0],
         CFG.FONT_LIMITS.fsQMain[1]
       )
     );
     base.fsQSub = Math.round(
       utils.clamp(
-        src.fsQSub !== undefined ? src.fsQSub : base.fsQSub,
+        hasNumVal(src.fsQSub) ? src.fsQSub : base.fsQSub,
         CFG.FONT_LIMITS.fsQSub[0],
         CFG.FONT_LIMITS.fsQSub[1]
       )
     );
     base.fsOptMain = Math.round(
       utils.clamp(
-        src.fsOptMain !== undefined ? src.fsOptMain : base.fsOptMain,
+        hasNumVal(src.fsOptMain) ? src.fsOptMain : base.fsOptMain,
         CFG.FONT_LIMITS.fsOptMain[0],
         CFG.FONT_LIMITS.fsOptMain[1]
       )
     );
     base.fsMeanNote = Math.round(
       utils.clamp(
-        src.fsMeanNote !== undefined ? src.fsMeanNote : base.fsMeanNote,
+        hasNumVal(src.fsMeanNote) ? src.fsMeanNote : base.fsMeanNote,
         CFG.FONT_LIMITS.fsMeanNote[0],
         CFG.FONT_LIMITS.fsMeanNote[1]
       )
@@ -825,6 +833,15 @@
     st.settings = normalizeSettings(Object.assign({}, st.settings, patch || {}));
     saveState(st);
     ui.applyFontSizes(st.settings);
+    try {
+      window.dispatchEvent(
+        new CustomEvent("app:settings-updated", {
+          detail: Object.assign({}, st.settings),
+        })
+      );
+    } catch (_err) {
+      // Bỏ qua nếu môi trường không hỗ trợ CustomEvent
+    }
     return st.settings;
   }
 

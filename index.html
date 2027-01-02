@@ -198,7 +198,7 @@
                     <span>→</span>
                     <span class="lv-badge lv-9">Lv9 2/2</span>
                     <span>→</span>
-                    <span class="lv-badge lv-10">Lv10 2/2</span>
+                    <span class="lv-badge lv-10">Lv10</span>
                   </div>
                   <span class="folder-sub">Đạt Lv10 = thành thạo.</span>
                 </div>
@@ -207,7 +207,7 @@
                   <div class="setting-card-label">
                     <span class="label-amber">Nhánh 2: Đúng khi đã từng sai (≥ 1 lần)</span>
                   </div>
-                  <p>Khi trả lời sai: bị đưa về nhịp ôn ngắn / nấc thấp để củng cố.</p>
+                  <p>Khi trả lời sai: bị lùi 2 nấc (giữ sàn tối thiểu <code>Lv1 1/2</code>) để củng cố.</p>
                   <p>Khi đúng lại: <strong>không nhảy cóc</strong>, phải đi tuần tự từng part (<code>1/2</code> → <code>2/2</code>) rồi mới sang bậc kế tiếp:</p>
                   <div class="word-row-top">
                     <span class="lv-badge lv-0">Lv0</span>
@@ -243,7 +243,7 @@
             </div>
 
             <div class="guide-content">
-              <p><strong>• Số lượng:</strong> Chỉnh từ <code>0–10</code> thẻ trong <strong>Cài đặt</strong> (mặc định <code>4</code>; đặt <code>0</code> để tắt). Số thẻ này được <strong>cộng thêm</strong> vào phiên học chứ không trừ bớt bài đang mở.</p>
+              <p><strong>• Số lượng:</strong> Chỉnh từ <code>0–50</code> thẻ trong <strong>Cài đặt</strong> (mặc định <code>4</code>; đặt <code>0</code> để tắt). Số thẻ này được <strong>cộng thêm</strong> vào phiên học chứ không trừ bớt bài đang mở.</p>
               <span class="folder-sub">Ví dụ: cài <em>Số thẻ học mỗi vòng</em> = <code>20</code> và <em>Trộn thêm</em> = <code>4</code> → tối đa <strong>24 thẻ</strong>. Nếu các bài khác không đủ từ đến hạn thì lấy ít hơn.</span>
 
               <p><strong>• Điều kiện lấy thẻ:</strong> Chỉ lấy từ <strong>đã đến hạn ôn</strong> (từ <code>Lv1</code> trở lên) ở <em>bài khác</em> khi bấm học trực tiếp từng bài — không áp dụng khi ôn riêng <em>Từ mới / Đến hạn / Toàn bài / Thư mục</em>. Lấy xong sẽ <strong>trộn ngẫu nhiên</strong> cùng bài đang học và gắn nhãn <span class="badge badge-cross">Ôn chéo • Tên bài</span>.</p>
@@ -553,7 +553,7 @@
               <span class="setting-card-label">Trộn thêm từ đến hạn bài khác</span>
               <strong id="set-cross-count-val" class="val-sky">4</strong>
             </div>
-            <input id="set-cross-count" type="range" min="0" max="10" step="1" class="range-blue" />
+            <input id="set-cross-count" type="range" min="0" max="50" step="1" class="range-blue" />
           </div>
 
           <label class="setting-card card-dark setting-switch-card">
@@ -770,12 +770,12 @@
 
   <!-- Thu tu nap script bat buoc -->
   <script src="decks_index.js"></script>
-  <script src="js01_config_storage.js?v=6"></script>
-  <script src="js02_srs.js"></script>
+  <script src="js01_config_storage.js?v=8"></script>
+  <script src="js02_srs.js?v=3"></script>
   <script src="js03_data_sync.js"></script>
   <script src="js04_audio_edit.js?v=3"></script>
   <script src="js05_lobby_progress.js"></script>
-  <script src="js06_quiz.js?v=4"></script>
-  <script src="js07_settings_import_init.js?v=16"></script>
+  <script src="js06_quiz.js?v=6"></script>
+  <script src="js07_settings_import_init.js?v=17"></script>
 </body>
 </html>

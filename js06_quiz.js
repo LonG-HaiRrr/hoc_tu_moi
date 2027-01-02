@@ -5,13 +5,17 @@
  * - Xuất thêm alias startFolderDue, startFiltered, startCards, startCustom cho js05
  * - Truyền { nowSec, allDecks, loadedCardsMap } vào computeDeckStatsFromMeta để đếm hạn ôn nhất quán
  * - Trộn chéo ưu tiên theo cây thư mục (up, down): cùng thư mục -> thư mục con -> cha & anh em -> thư mục khác (C/)
+ *   + Cho phép crossCount tối đa 0–50 thẻ (khớp index.html & js01_config_storage.js)
  *   + Duyệt từng tầng, chỉ xuống tầng tiếp theo khi chưa đủ crossCount; trong từng tầng ưu tiên thẻ có due nhỏ nhất
+ *   + Hỗ trợ excludeKeys để nạp thêm thẻ ôn chéo live không bao giờ bị trùng
  *   + Dự phòng đọc groupPath / folder / đường dẫn từ deck.id, so sánh cleanDeckKey tránh lấy nhầm thẻ cùng bài
- * - Giữ nguyên trộn ngẫu nhiên thẻ ôn chéo với thẻ bài đang mở trong startDeck
+ * - Cập nhật live khi đóng #settings-modal (hoặc khi nhận sự kiện app:settings-updated ngoài modal):
+ *   + Nạp thêm / cắt bớt thẻ ôn chéo ở phần chưa làm (> state.index) theo crossCount mới (0–50)
+ *   + Đồng bộ sessionSize và quizMode cho các câu còn lại mà không làm mất/đổi câu đang hiển thị
  * - Hiện đúng nấc phụ SRS (vd: Lv1 1/2 -> Lv1 2/2) qua formatLevelBadge / getLevelLabel
  * - Fix autoPlayDelayMs (0-10000ms) & autoNextDelayMs khi mở modal / chuyển thẻ nhanh
  * - Fix chặn trùng thẻ khi card.deckId rỗng, race condition state.loading, mặc định shuffleOptions
- * - Gắn nút/badge mở bảng Hướng dẫn lên/xuống Level SRS (tự đọc luật trực tiếp từ App.srs)
+ * - Gắn nút/badge mở bảng Hướng dẫn lên/xuống Level SRS (2 nhánh Đúng + Sai lùi 2 nấc, đọc trực tiếp từ App.srs)
  */
 (function () {
   "use strict";
@@ -31,6 +35,9 @@
     holdTimer: null, holdStart: null, zoomActive: false,
     optHoldTimer: null, optHoldBtn: null, optHoldStart: null,
     optHoldTriggered: false, suppressOptClickUntil: 0, loading: false,
+    sessionId: 0, liveSyncSeq: 0, lastAppliedSettings: null,
+    settingsDirtyWhileOpen: false, settingsEventBound: false,
+    liveSettingsTimer: null,
   };
 
   /* ==================== ADAPTER TƯƠNG THÍCH js01 / js02 / js03 / js05 ==================== */
@@ -49,6 +56,33 @@
     if (u && typeof u.clamp === "function") return u.clamp(val, min, max);
     const n = Number(val);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+  }
+
+  function resolveCrossLimit(mode, settings) {
+    if (mode !== "smart") return 0;
+    const raw = settings ? settings.crossCount : undefined;
+    if (raw === undefined || raw === null || raw === "") return 4;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 4;
+    return Math.round(clampNum(n, 0, 50));
+  }
+
+  function snapshotLiveSettings(settings) {
+    const s = settings || getSettings();
+    const rawCross = s.crossCount;
+    const crossCount = rawCross === undefined || rawCross === null || rawCross === ""
+      ? 4
+      : Math.round(clampNum(Number.isFinite(Number(rawCross)) ? Number(rawCross) : 4, 0, 50));
+    const size = s.sessionSize === undefined || s.sessionSize === null || s.sessionSize === ""
+      ? "20"
+      : String(s.sessionSize);
+    const mode = s.quizMode || "ja_to_vi";
+    return {
+      crossCount,
+      sessionSize: size,
+      quizMode: mode,
+      shuffleOptions: s.shuffleOptions !== false,
+    };
   }
 
   function normalizeTextKey(str) {
@@ -114,6 +148,15 @@
       .normalize("NFC").trim().replace(/\\/g, "/").replace(/^\.\/+/, "")
       .replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "").replace(/^data\//i, "")
       .replace(/\.json$/i, "").replace(/^\/+|\/+$/g, "");
+  }
+
+  function getCardUniqueKey(deckId, card) {
+    if (!card) return "";
+    const ck = cleanDeckKey(deckId || card.deckId);
+    if (!ck) return "";
+    if (card.key != null && String(card.key) !== "") return ck + "::" + String(card.key);
+    if (card.index != null) return ck + "::idx:" + card.index;
+    return "";
   }
 
   function getDeckFolderPath(deck) {
@@ -221,37 +264,50 @@
     const s = getSrs();
     if (!s || typeof s.applyAnswer !== "function") return [];
 
+    const steps = Array.isArray(s.STEPS) && s.STEPS.length > 0
+      ? s.STEPS
+      : SRS_GUIDE_LEVELS.reduce((acc, lv) => {
+          if (lv === 0 || lv === 10) acc.push({ lv, rep: 0 });
+          else { acc.push({ lv, rep: 1 }); acc.push({ lv, rep: 2 }); }
+          return acc;
+        }, []);
+
     const rows = [];
-    SRS_GUIDE_LEVELS.forEach((lv) => {
-      const seen = new Set();
-      let rep = 0;
-      for (let guard = 0; guard < 6; guard++) {
-        const base = { lv, rep, due: 0, interval: 0, correct: 0, wrong: 0 };
-        const curLabel = formatLevelText(base);
-        if (seen.has(curLabel)) break;
-        seen.add(curLabel);
+    steps.forEach((step) => {
+      const lv = Number(step.lv) || 0;
+      const rep = Number(step.rep) || 0;
+      const baseClean = {
+        lv, rep, due: 0, interval: 0, ease: 2.5,
+        hard: false, lapses: 0, okCount: 0, wrongCount: 0,
+      };
+      const baseWrongHist = {
+        lv, rep, due: 0, interval: 0, ease: 2.5,
+        hard: lv < 3, lapses: 1, okCount: 0, wrongCount: 1,
+      };
 
-        let okRes = null, failRes = null;
-        try {
-          okRes = s.applyAnswer({ ...base }, true);
-          failRes = s.applyAnswer({ ...base }, false);
-        } catch (_) { break; }
+      let okCleanRes = null, okWrongRes = null, failRes = null;
+      try {
+        okCleanRes = s.applyAnswer({ ...baseClean }, true);
+        if (lv > 0) okWrongRes = s.applyAnswer({ ...baseWrongHist }, true);
+        failRes = s.applyAnswer({ ...baseClean }, false);
+      } catch (_) { return; }
 
-        const okEntry = okRes && okRes.entry && typeof okRes.entry === "object" ? okRes.entry : okRes;
-        const failEntry = failRes && failRes.entry && typeof failRes.entry === "object" ? failRes.entry : failRes;
-        if (!okEntry || !failEntry) break;
+      const okCleanEntry = okCleanRes && okCleanRes.entry && typeof okCleanRes.entry === "object" ? okCleanRes.entry : okCleanRes;
+      const okWrongEntry = okWrongRes && okWrongRes.entry && typeof okWrongRes.entry === "object" ? okWrongRes.entry : okWrongRes;
+      const failEntry = failRes && failRes.entry && typeof failRes.entry === "object" ? failRes.entry : failRes;
+      if (!okCleanEntry || !failEntry) return;
 
-        rows.push({
-          lv, curLabel,
-          okLabel: (okRes && okRes.nextLabel) || formatLevelText(okEntry),
-          okInterval: (okRes && (okRes.intervalShort || okRes.intervalText)) || formatIntervalText(okEntry.interval),
-          failLabel: (failRes && failRes.nextLabel) || formatLevelText(failEntry),
-          failInterval: (failRes && (failRes.intervalShort || failRes.intervalText)) || formatIntervalText(failEntry.interval),
-        });
-
-        if (Number(okEntry.lv) === lv && Number(okEntry.rep) > rep) rep = Number(okEntry.rep);
-        else break;
-      }
+      rows.push({
+        lv,
+        rep,
+        curLabel: formatLevelText(baseClean),
+        okCleanLabel: (okCleanRes && okCleanRes.nextLabel) || formatLevelText(okCleanEntry),
+        okCleanInterval: (okCleanRes && (okCleanRes.intervalShort || okCleanRes.intervalText)) || formatIntervalText(okCleanEntry.interval),
+        okWrongLabel: okWrongEntry ? ((okWrongRes && okWrongRes.nextLabel) || formatLevelText(okWrongEntry)) : "",
+        okWrongInterval: okWrongEntry ? ((okWrongRes && (okWrongRes.intervalShort || okWrongRes.intervalText)) || formatIntervalText(okWrongEntry.interval)) : "",
+        failLabel: (failRes && failRes.nextLabel) || formatLevelText(failEntry),
+        failInterval: (failRes && (failRes.intervalShort || failRes.intervalText)) || formatIntervalText(failEntry.interval),
+      });
     });
     return rows;
   }
@@ -261,10 +317,11 @@
     const curItem = state.active ? state.queue[state.index] : null;
     const curProg = curItem && App.data ? App.data.getCardProgress(curItem.deckId, curItem.card) : null;
     const curLabel = curProg ? formatLevelText(curProg) : "";
+    const curHasWrong = Boolean(curProg && (Number(curProg.wrongCount) > 0 || Number(curProg.lapses) > 0));
 
     let html =
       '<div class="field-hint" style="margin-bottom:8px;line-height:1.5;">' +
-      "Bảng dưới được <b>tính trực tiếp từ logic SRS hiện tại</b> (mỗi lần chọn đúng/sai ở thẻ)." +
+      "Bảng dưới được <b>tính trực tiếp từ logic SRS hiện tại</b> (tách rõ 2 nhánh khi đúng và lùi 2 nấc khi sai)." +
       "</div>";
 
     if (rows.length === 0) {
@@ -274,16 +331,27 @@
         '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:0.82rem;">' +
         '<thead><tr style="border-bottom:1px solid #33333c;color:#a1a1aa;text-align:left;">' +
         '<th style="padding:7px 6px;">Mức hiện tại</th>' +
-        '<th style="padding:7px 6px;color:#4ade80;">Trả lời ĐÚNG</th>' +
-        '<th style="padding:7px 6px;color:#f87171;">Trả lời SAI</th></tr></thead><tbody>';
+        '<th style="padding:7px 6px;color:#4ade80;">ĐÚNG (chưa từng sai)</th>' +
+        '<th style="padding:7px 6px;color:#fbbf24;">ĐÚNG (đã từng sai)</th>' +
+        '<th style="padding:7px 6px;color:#f87171;">SAI (lùi 2 nấc)</th></tr></thead><tbody>';
 
       rows.forEach((r) => {
         const isCurrent = Boolean(curLabel && r.curLabel === curLabel);
+        const curTag = !isCurrent
+          ? ""
+          : curProg && Number(curProg.lv) > 0
+          ? ' <span style="font-size:0.7rem;color:#7dd3fc;">(' + (curHasWrong ? "đang học • Nhánh 2" : "đang học • Nhánh 1") + ")</span>"
+          : ' <span style="font-size:0.7rem;color:#7dd3fc;">(đang học)</span>';
+        const lv10Suffix = r.lv === 10 ? " (+2n/lần)" : "";
+        const okWrongCell = r.okWrongLabel
+          ? '<td style="padding:7px 6px;color:#fde68a;">→ <b>' + escHtml(r.okWrongLabel) + '</b><div style="font-size:0.72rem;color:#a1a1aa;">Sau ' + escHtml(r.okWrongInterval) + lv10Suffix + "</div></td>"
+          : '<td style="padding:7px 6px;color:#71717a;">—<div style="font-size:0.72rem;">(chỉ thẻ mới)</div></td>';
+
         html +=
           '<tr style="border-bottom:1px solid #26262e;' + (isCurrent ? "background:rgba(56,189,248,0.12);" : "") + '">' +
-          '<td style="padding:7px 6px;white-space:nowrap;"><span class="lv-badge lv-' + r.lv + '">' + escHtml(r.curLabel) + "</span>" +
-          (isCurrent ? ' <span style="font-size:0.7rem;color:#7dd3fc;">(đang học)</span>' : "") + "</td>" +
-          '<td style="padding:7px 6px;color:#bbf7d0;">→ <b>' + escHtml(r.okLabel) + '</b><div style="font-size:0.72rem;color:#a1a1aa;">Sau ' + escHtml(r.okInterval) + "</div></td>" +
+          '<td style="padding:7px 6px;white-space:nowrap;"><span class="lv-badge lv-' + r.lv + '">' + escHtml(r.curLabel) + "</span>" + curTag + "</td>" +
+          '<td style="padding:7px 6px;color:#bbf7d0;">→ <b>' + escHtml(r.okCleanLabel) + '</b><div style="font-size:0.72rem;color:#a1a1aa;">Sau ' + escHtml(r.okCleanInterval) + lv10Suffix + "</div></td>" +
+          okWrongCell +
           '<td style="padding:7px 6px;color:#fecaca;">→ <b>' + escHtml(r.failLabel) + '</b><div style="font-size:0.72rem;color:#a1a1aa;">Sau ' + escHtml(r.failInterval) + "</div></td></tr>";
       });
       html += "</tbody></table></div>";
@@ -291,7 +359,9 @@
 
     html +=
       '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;border:1px solid #2e2e36;background:#141418;font-size:0.78rem;color:#d4d4d8;line-height:1.55;">' +
-      "<div>• <b>Trả lời sai:</b> thẻ bị hạ bậc theo bảng trên và đẩy về cuối vòng để hỏi lại.</div>" +
+      "<div>• <b>Đúng (Nhánh 1 — chưa từng sai):</b> từ <code>Lv0</code> nhảy thẳng <code>Lv2 2/2</code>; các bậc sau nhảy lên bậc chính kế tiếp ở bước <code>2/2</code> (tới <code>Lv10</code> thì cộng +2 ngày mỗi lần đúng).</div>" +
+      "<div>• <b>Đúng (Nhánh 2 — đã từng sai ≥ 1 lần):</b> đi tuần tự từng bước <code>1/2 → 2/2</code> rồi mới sang bậc kế tiếp.</div>" +
+      "<div>• <b>Trả lời sai:</b> bị lùi 2 nấc (giữ sàn tối thiểu <code>Lv1 1/2</code>) và đẩy về cuối vòng để hỏi lại.</div>" +
       "<div>• <b>Ấn giữ câu hỏi:</b> phóng to chữ để xem rõ Kanji / Kana.</div>" +
       "<div>• <b>Ấn giữ đáp án có dấu •••:</b> mở rộng / thu gọn ghi chú.</div>" +
       "<div>• <b>Phím tắt (PC):</b> <code>1–4</code> chọn • <code>Enter/Space</code> tiếp • <code>R</code> nghe • <code>E</code> sửa • <code>?</code> hướng dẫn • <code>Esc</code> đóng/thoát.</div></div>";
@@ -354,6 +424,24 @@
       const tmp = out[i]; out[i] = out[j]; out[j] = tmp;
     }
     return out;
+  }
+
+  function insertRandomly(arr, newItems) {
+    newItems.forEach((it) => {
+      const pos = Math.floor(Math.random() * (arr.length + 1));
+      arr.splice(pos, 0, it);
+    });
+  }
+
+  function trimFromEnd(arr, predicate, removeCount) {
+    let removed = 0;
+    for (let i = arr.length - 1; i >= 0 && removed < removeCount; i--) {
+      if (predicate(arr[i])) {
+        arr.splice(i, 1);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   function clearAutoNext() {
@@ -433,14 +521,14 @@
     els.zoomOverlay.classList.remove("hidden");
   }
 
-  function resolveSessionLimit(totalAvailable) {
-    const size = getSettings().sessionSize || "20";
+  function resolveSessionLimit(totalAvailable, overrideSize) {
+    const size = overrideSize !== undefined ? String(overrideSize) : (getSettings().sessionSize || "20");
     if (size === "all") return totalAvailable;
     return Math.min(totalAvailable, Math.max(1, parseInt(size, 10) || 20));
   }
 
-  function pickDirection() {
-    const mode = getSettings().quizMode || "ja_to_vi";
+  function pickDirection(overrideMode) {
+    const mode = overrideMode || getSettings().quizMode || "ja_to_vi";
     if (mode === "vi_to_ja") return "vi_to_ja";
     if (mode === "mixed") return Math.random() < 0.5 ? "ja_to_vi" : "vi_to_ja";
     return "ja_to_vi";
@@ -507,7 +595,7 @@
    * - Đang ở A/B/  : cùng A/B (0,0) -> con A/B/* (0,1) -> cha A/ (1,0) -> anh em A/B2 (1,1) -> con anh em (1,2) -> gốc data/ (2,0) -> C/ (2,1)
    * Duyệt tuần tự từng tầng: hết thẻ đến hạn ở tầng trên mà chưa đủ limit mới xuống tầng sau.
    */
-  function loadCrossDeckDueCards(excludeDeckId, limit, nowSec) {
+  function loadCrossDeckDueCards(excludeDeckId, limit, nowSec, excludeKeys) {
     if (limit <= 0 || !App.data) return Promise.resolve([]);
     const excludeCk = cleanDeckKey(excludeDeckId);
     const targetDeck = App.data.getDeckById(excludeDeckId);
@@ -538,7 +626,7 @@
     if (tiers.length === 0) return Promise.resolve([]);
 
     const collected = [];
-    const seenCards = new Set();
+    const seenCards = new Set(excludeKeys || []);
 
     function processTier(tierIdx) {
       if (collected.length >= limit || tierIdx >= tiers.length) {
@@ -560,10 +648,7 @@
             const deckName = deck ? deck.name : res.deckId;
             (res.cards || []).forEach((card) => {
               if (!card) return;
-              const hasStableId = card.key != null || card.index != null;
-              const cardUniqueKey = hasStableId
-                ? resCk + "::" + (card.key != null ? String(card.key) : "idx:" + card.index)
-                : "";
+              const cardUniqueKey = getCardUniqueKey(res.deckId, card);
               if (cardUniqueKey && seenCards.has(cardUniqueKey)) return;
 
               const p = App.data.getCardProgress(res.deckId, card);
@@ -601,22 +686,27 @@
     if (hasDirty && App.storage.getEffectiveSyncUrl()) App.data.syncNow({ full: false }).catch(() => {});
   }
 
-  function launchSession(items, poolCards, title, origin) {
+  function launchSession(items, poolCards, title, origin, settingsSnap) {
     if (!items || items.length === 0) {
       showToast("Không có thẻ nào phù hợp để ôn tập.", "info");
       return Promise.resolve();
     }
+    const appliedSnap = settingsSnap || snapshotLiveSettings(getSettings());
     return ensureDistractorPool(poolCards).then((fullPool) => {
+      state.sessionId += 1;
+      state.liveSyncSeq += 1;
       state.active = true;
       state.modeTitle = title || "Ôn tập";
       state.origin = origin || null;
+      state.lastAppliedSettings = Object.assign({}, appliedSnap);
+      state.settingsDirtyWhileOpen = false;
       state.poolCards = fullPool;
       state.queue = items.map((it) => ({
         deckId: it.deckId,
         deckName: it.deckName || it.deckId,
         card: it.card,
         isCrossDeck: Boolean(it.isCrossDeck),
-        direction: pickDirection(),
+        direction: pickDirection(appliedSnap.quizMode),
         isRetry: false,
       }));
       state.index = 0;
@@ -633,6 +723,274 @@
     });
   }
 
+  /* ==================== CẬP NHẬT LIVE KHI ĐỔI CÀI ĐẶT ==================== */
+
+  function pickModeExtras(unseenItems, mode, shuffleNew, isFallback, nowSec) {
+    const due = [], fresh = [], learned = [];
+    unseenItems.forEach((it) => {
+      const p = App.data.getCardProgress(it.deckId, it.card);
+      if (p.lv <= 0) fresh.push(it);
+      else if (isDueCard(p, nowSec)) due.push(Object.assign({ due: p.due }, it));
+      else learned.push(Object.assign({ due: p.due }, it));
+    });
+    due.sort((a, b) => a.due - b.due);
+    learned.sort((a, b) => a.due - b.due);
+    const freshList = shuffleNew ? shuffleArray(fresh) : fresh;
+
+    if (mode === "due") return due;
+    if (mode === "new") return freshList;
+    if (mode === "all") return due.concat(freshList, learned);
+    const smartList = due.concat(freshList);
+    if (smartList.length > 0) return smartList;
+    return isFallback ? learned : [];
+  }
+
+  function applyLiveSettingsUpdate(prevSnap, nextSnap) {
+    if (!state.active || state.loading || !state.origin) {
+      state.lastAppliedSettings = Object.assign({}, nextSnap);
+      return;
+    }
+    const els = getEls();
+    if (els.summaryArea && !els.summaryArea.classList.contains("hidden")) {
+      state.lastAppliedSettings = Object.assign({}, nextSnap);
+      return;
+    }
+
+    const crossChanged = prevSnap.crossCount !== nextSnap.crossCount;
+    const sizeChanged = prevSnap.sessionSize !== nextSnap.sessionSize;
+    const modeChanged = prevSnap.quizMode !== nextSnap.quizMode;
+    if (!crossChanged && !sizeChanged && !modeChanged) return;
+
+    state.lastAppliedSettings = Object.assign({}, nextSnap);
+
+    if (modeChanged) {
+      for (let i = state.index + 1; i < state.queue.length; i++) {
+        state.queue[i].direction = pickDirection(nextSnap.quizMode);
+      }
+    }
+
+    const origin = state.origin;
+    const mode = origin.mode || "smart";
+    const doCross = origin.type === "deck" && mode === "smart" && crossChanged;
+    const doSize = sizeChanged;
+
+    if (!doCross && !doSize) {
+      if (modeChanged) showToast("Đã đổi chiều câu hỏi cho các thẻ còn lại.", "info");
+      return;
+    }
+
+    const seq = ++state.liveSyncSeq;
+    const expectedSessionId = state.sessionId;
+    const nowSec = getNowSec();
+
+    let primaryPromise = Promise.resolve(null);
+    if (doSize && App.data) {
+      if (origin.type === "deck") {
+        primaryPromise = App.data.loadDeckCards(origin.deckId, false)
+          .then((cards) => {
+            const deck = App.data.getDeckById(origin.deckId);
+            const deckName = deck ? deck.name : origin.deckId;
+            return (cards || []).map((card) => ({ deckId: origin.deckId, deckName, card }));
+          })
+          .catch(() => null);
+      } else if (origin.type === "folder") {
+        const deckIds = Array.isArray(origin.deckIds) && origin.deckIds.length > 0
+          ? origin.deckIds
+          : (App.data.getDecksInFolderTree(origin.folderPath) || []).map((d) => d.id);
+        primaryPromise = App.data.loadMultipleDecks(deckIds, false)
+          .then((results) => {
+            const list = [];
+            (results || []).forEach((res) => {
+              const deck = App.data.getDeckById(res.deckId);
+              const deckName = deck ? deck.name : res.deckId;
+              (res.cards || []).forEach((card) => list.push({ deckId: res.deckId, deckName, card }));
+            });
+            return list;
+          })
+          .catch(() => null);
+      } else if (origin.type === "global") {
+        const progByDeck = (App.storage && App.storage.getState().progress) || {};
+        const statsOpts = getStatsOptions(nowSec);
+        const dueDecks = statsOpts.allDecks.filter((d) => computeDeckStats(d, progByDeck, statsOpts).due > 0);
+        primaryPromise = dueDecks.length === 0
+          ? Promise.resolve([])
+          : App.data.loadMultipleDecks(dueDecks.map((d) => d.id), false)
+              .then((results) => {
+                const list = [];
+                (results || []).forEach((res) => {
+                  const deck = App.data.getDeckById(res.deckId);
+                  const deckName = deck ? deck.name : res.deckId;
+                  (res.cards || []).forEach((card) => list.push({ deckId: res.deckId, deckName, card }));
+                });
+                return list;
+              })
+              .catch(() => null);
+      } else if (origin.type === "custom") {
+        primaryPromise = Promise.resolve(Array.isArray(origin.items) ? origin.items.slice() : []);
+      }
+    }
+
+    let crossPromise = Promise.resolve(null);
+    if (doCross) {
+      const headNow = state.queue.slice(0, state.index + 1);
+      const tailNow = state.queue.slice(state.index + 1);
+      const doneCrossNow = headNow.filter((it) => it.isCrossDeck && !it.isRetry).length;
+      const tailCrossNow = tailNow.filter((it) => it.isCrossDeck && !it.isRetry).length;
+      const targetTailCrossNow = Math.max(0, nextSnap.crossCount - doneCrossNow);
+      const needCrossNow = targetTailCrossNow - tailCrossNow;
+      if (needCrossNow > 0) {
+        const excludeCrossKeys = new Set();
+        state.queue.forEach((it) => {
+          if (!it || !it.isCrossDeck) return;
+          const k = getCardUniqueKey(it.deckId, it.card);
+          if (k) excludeCrossKeys.add(k);
+        });
+        crossPromise = loadCrossDeckDueCards(origin.deckId, needCrossNow, nowSec, excludeCrossKeys)
+          .catch(() => []);
+      } else {
+        crossPromise = Promise.resolve([]);
+      }
+    }
+
+    Promise.all([primaryPromise, crossPromise]).then(([primaryItems, fetchedCross]) => {
+      if (seq !== state.liveSyncSeq || state.sessionId !== expectedSessionId || !state.active) return;
+      const curEls = getEls();
+      if (curEls.summaryArea && !curEls.summaryArea.classList.contains("hidden")) return;
+
+      const head = state.queue.slice(0, state.index + 1);
+      const tail = state.queue.slice(state.index + 1);
+      const nonRetryTail = tail.filter((it) => !it.isRetry);
+      const tailRetry = tail.filter((it) => it.isRetry);
+
+      const queuedPrimaryKeys = new Set();
+      const queuedPrimaryRefs = new Set();
+      const queuedCrossKeys = new Set();
+      const queuedCrossRefs = new Set();
+
+      head.concat(tail).forEach((it) => {
+        if (!it || !it.card) return;
+        const k = getCardUniqueKey(it.deckId, it.card);
+        if (it.isCrossDeck) {
+          queuedCrossRefs.add(it.card);
+          if (k) queuedCrossKeys.add(k);
+        } else {
+          queuedPrimaryRefs.add(it.card);
+          if (k) queuedPrimaryKeys.add(k);
+        }
+      });
+
+      const newPoolCards = [];
+      let deckDelta = 0;
+      let crossDelta = 0;
+      let crossRequestedAdd = 0;
+      let crossShortfall = false;
+
+      if (doSize && Array.isArray(primaryItems)) {
+        const donePrimary = head.filter((it) => !it.isCrossDeck && !it.isRetry).length;
+        const curTailPrimaryCount = nonRetryTail.filter((it) => !it.isCrossDeck).length;
+
+        const unseen = primaryItems.filter((it) => {
+          if (!it || !it.card) return false;
+          const k = getCardUniqueKey(it.deckId, it.card);
+          return !queuedPrimaryRefs.has(it.card) && (!k || !queuedPrimaryKeys.has(k));
+        });
+
+        let extras = [];
+        if (origin.type === "global") {
+          extras = unseen
+            .map((it) => {
+              const p = App.data.getCardProgress(it.deckId, it.card);
+              return isDueCard(p, nowSec) ? Object.assign({ due: p.due }, it) : null;
+            })
+            .filter(Boolean)
+            .sort((a, b) => a.due - b.due);
+        } else if (origin.type === "custom") {
+          extras = nextSnap.shuffleOptions ? shuffleArray(unseen) : unseen;
+        } else {
+          extras = pickModeExtras(unseen, mode, nextSnap.shuffleOptions, Boolean(origin.isReviewFallback), nowSec);
+        }
+
+        const totalAvailable = donePrimary + curTailPrimaryCount + extras.length;
+        const targetTotal = resolveSessionLimit(totalAvailable, nextSnap.sessionSize);
+        const targetTailPrimary = Math.max(0, targetTotal - donePrimary);
+
+        if (curTailPrimaryCount > targetTailPrimary) {
+          const removed = trimFromEnd(nonRetryTail, (it) => !it.isCrossDeck, curTailPrimaryCount - targetTailPrimary);
+          deckDelta = -removed;
+        } else if (curTailPrimaryCount < targetTailPrimary) {
+          const addSlice = extras.slice(0, targetTailPrimary - curTailPrimaryCount);
+          const newItems = addSlice.map((it) => {
+            newPoolCards.push(it.card);
+            return {
+              deckId: it.deckId,
+              deckName: it.deckName || it.deckId,
+              card: it.card,
+              isCrossDeck: Boolean(it.isCrossDeck),
+              direction: pickDirection(nextSnap.quizMode),
+              isRetry: false,
+            };
+          });
+          insertRandomly(nonRetryTail, newItems);
+          deckDelta = newItems.length;
+        }
+      }
+
+      if (doCross) {
+        const doneCross = head.filter((it) => it.isCrossDeck && !it.isRetry).length;
+        const curTailCrossCount = nonRetryTail.filter((it) => it.isCrossDeck).length;
+        const targetTailCross = Math.max(0, nextSnap.crossCount - doneCross);
+
+        if (curTailCrossCount > targetTailCross) {
+          const removed = trimFromEnd(nonRetryTail, (it) => it.isCrossDeck, curTailCrossCount - targetTailCross);
+          crossDelta = -removed;
+        } else if (curTailCrossCount < targetTailCross) {
+          const need = targetTailCross - curTailCrossCount;
+          crossRequestedAdd = need;
+          const usable = (fetchedCross || []).filter((it) => {
+            if (!it || !it.card) return false;
+            const k = getCardUniqueKey(it.deckId, it.card);
+            return !queuedCrossRefs.has(it.card) && (!k || !queuedCrossKeys.has(k));
+          }).slice(0, need);
+
+          if (usable.length < need) crossShortfall = true;
+
+          const newCrossItems = usable.map((it) => {
+            newPoolCards.push(it.card);
+            return {
+              deckId: it.deckId,
+              deckName: it.deckName || it.deckId,
+              card: it.card,
+              isCrossDeck: true,
+              direction: pickDirection(nextSnap.quizMode),
+              isRetry: false,
+            };
+          });
+          insertRandomly(nonRetryTail, newCrossItems);
+          crossDelta = newCrossItems.length;
+        }
+      }
+
+      state.queue = head.concat(nonRetryTail, tailRetry);
+      newPoolCards.forEach((c) => {
+        if (c && !state.poolCards.includes(c)) state.poolCards.push(c);
+      });
+      updateCounterAndProgress(curEls);
+
+      const parts = [];
+      if (deckDelta !== 0) parts.push((deckDelta > 0 ? "+" : "") + deckDelta + " thẻ bài");
+      if (crossDelta !== 0) {
+        parts.push((crossDelta > 0 ? "+" : "") + crossDelta + " ôn chéo" + (crossShortfall ? " (hết thẻ đến hạn bài khác)" : ""));
+      }
+      if (parts.length > 0) {
+        showToast("Đã cập nhật vòng học (" + parts.join(", ") + ") • tổng " + state.queue.length + " thẻ", "info");
+      } else if (crossRequestedAdd > 0 && crossDelta === 0) {
+        showToast("Không còn thẻ đến hạn ở bài khác để trộn thêm.", "info");
+      } else if (modeChanged) {
+        showToast("Đã đổi chiều câu hỏi cho các thẻ còn lại.", "info");
+      }
+    });
+  }
+
   /* ==================== KHỞI TẠO PHIÊN HỌC ==================== */
 
   function startDeck(deckId, opts) {
@@ -645,8 +1003,9 @@
 
     const nowSec = getNowSec();
     const settings = getSettings();
-    const shuffleNew = settings.shuffleOptions !== false;
-    const crossLimit = mode === "smart" ? Math.max(0, Math.min(10, Number(settings.crossCount) || 0)) : 0;
+    const settingsSnap = snapshotLiveSettings(settings);
+    const shuffleNew = settingsSnap.shuffleOptions;
+    const crossLimit = resolveCrossLimit(mode, settings);
 
     Promise.all([
       App.data.loadDeckCards(deck.id, false),
@@ -667,20 +1026,28 @@
         learnedNotDue.sort((a, b) => a.due - b.due);
         const freshList = shuffleNew ? shuffleArray(fresh) : fresh;
 
-        let chosen = [], title = deck.name;
+        let chosen = [], title = deck.name, isReviewFallback = false;
         if (mode === "due") { chosen = due; title = deck.name + " • Đến hạn"; }
         else if (mode === "new") { chosen = freshList; title = deck.name + " • Từ mới"; }
         else if (mode === "all") { chosen = due.concat(freshList, learnedNotDue); title = deck.name + " • Toàn bài"; }
         else {
           chosen = due.concat(freshList);
-          if (chosen.length === 0) { chosen = learnedNotDue; title = deck.name + " • Ôn củng cố"; }
+          if (chosen.length === 0) {
+            chosen = learnedNotDue;
+            title = deck.name + " • Ôn củng cố";
+            isReviewFallback = true;
+          }
         }
 
-        chosen = chosen.slice(0, resolveSessionLimit(chosen.length));
+        chosen = chosen.slice(0, resolveSessionLimit(chosen.length, settingsSnap.sessionSize));
         if (crossItems.length > 0 && mode === "smart") chosen = shuffleArray(chosen.concat(crossItems));
 
         const pool = buildPoolFromLoadedDecks(cards.concat(crossItems.map((it) => it.card)));
-        return launchSession(chosen, pool, title, { type: "deck", deckId: deck.id, mode });
+        return launchSession(
+          chosen, pool, title,
+          { type: "deck", deckId: deck.id, mode, isReviewFallback },
+          settingsSnap
+        );
       })
       .catch((err) => showToast("Lỗi tải bài học: " + (err.message || err), "error"))
       .finally(() => { state.loading = false; });
@@ -705,7 +1072,8 @@
     state.loading = true;
 
     const nowSec = getNowSec();
-    const shuffleNew = getSettings().shuffleOptions !== false;
+    const settingsSnap = snapshotLiveSettings(getSettings());
+    const shuffleNew = settingsSnap.shuffleOptions;
 
     App.data.loadMultipleDecks(decks.map((d) => d.id), false)
       .then((results) => {
@@ -727,14 +1095,19 @@
         const freshList = shuffleNew ? shuffleArray(fresh) : fresh;
 
         let chosen = mode === "due" ? due : due.concat(freshList);
-        if (chosen.length === 0 && mode !== "due") chosen = learnedNotDue;
-        chosen = chosen.slice(0, resolveSessionLimit(chosen.length));
+        let isReviewFallback = false;
+        if (chosen.length === 0 && mode !== "due") {
+          chosen = learnedNotDue;
+          isReviewFallback = true;
+        }
+        chosen = chosen.slice(0, resolveSessionLimit(chosen.length, settingsSnap.sessionSize));
         const label = folderPath || "Thư viện";
 
         return launchSession(
           chosen, allCards,
           mode === "due" ? label + " • Đến hạn" : "Thư mục: " + label,
-          { type: "folder", folderPath, mode }
+          { type: "folder", folderPath, mode, deckIds: decks.map((d) => d.id), isReviewFallback },
+          settingsSnap
         );
       })
       .catch((err) => showToast("Lỗi tải thư mục: " + (err.message || err), "error"))
@@ -743,6 +1116,7 @@
 
   function startGlobalDue() {
     const nowSec = getNowSec();
+    const settingsSnap = snapshotLiveSettings(getSettings());
     const progByDeck = (App.storage && App.storage.getState().progress) || {};
     const statsOpts = getStatsOptions(nowSec);
     const dueDecks = statsOpts.allDecks.filter((d) => computeDeckStats(d, progByDeck, statsOpts).due > 0);
@@ -764,9 +1138,10 @@
         });
         due.sort((a, b) => a.due - b.due);
         return launchSession(
-          due.slice(0, resolveSessionLimit(due.length)),
+          due.slice(0, resolveSessionLimit(due.length, settingsSnap.sessionSize)),
           buildPoolFromLoadedDecks(allCards),
-          "Tất cả từ đến hạn", { type: "global" }
+          "Tất cả từ đến hạn", { type: "global" },
+          settingsSnap
         );
       })
       .catch((err) => showToast("Lỗi tải từ đến hạn: " + (err.message || err), "error"))
@@ -783,9 +1158,14 @@
     });
     if (normalized.length === 0) { showToast("Danh sách đang trống.", "info"); return; }
 
+    const settingsSnap = snapshotLiveSettings(getSettings());
     const pool = buildPoolFromLoadedDecks(normalized.map((it) => it.card));
-    const list = getSettings().shuffleOptions !== false ? shuffleArray(normalized) : normalized.slice();
-    launchSession(list.slice(0, resolveSessionLimit(list.length)), pool, title, { type: "custom", items: normalized, title });
+    const list = settingsSnap.shuffleOptions ? shuffleArray(normalized) : normalized.slice();
+    launchSession(
+      list.slice(0, resolveSessionLimit(list.length, settingsSnap.sessionSize)),
+      pool, title, { type: "custom", items: normalized, title },
+      settingsSnap
+    );
   }
 
   /* ==================== HIỂN THỊ CÂU HỎI & XỬ LÝ TRẢ LỜI ==================== */
@@ -1050,6 +1430,8 @@
 
   function exitQuiz() {
     pauseTimers();
+    if (state.liveSettingsTimer) { clearTimeout(state.liveSettingsTimer); state.liveSettingsTimer = null; }
+    state.liveSyncSeq += 1;
     if (App.audio && typeof App.audio.stop === "function") App.audio.stop();
     flushSyncIfDirty();
     state.active = false;
@@ -1092,7 +1474,13 @@
     const o = state.origin;
     if (!o) { exitQuiz(); return; }
     if (o.type === "deck") startDeck(o.deckId, { mode: o.mode || "smart" });
-    else if (o.type === "folder") startFolder(o.folderPath, { mode: o.mode || "smart" });
+    else if (o.type === "folder") {
+      const decks = Array.isArray(o.deckIds) && o.deckIds.length > 0 && App.data
+        ? o.deckIds.map((id) => App.data.getDeckById(id)).filter(Boolean)
+        : null;
+      if (decks && decks.length > 0) startFolder(o.folderPath, decks, { mode: o.mode || "smart" });
+      else startFolder(o.folderPath, { mode: o.mode || "smart" });
+    }
     else if (o.type === "global") startGlobalDue();
     else if (o.type === "custom") startCustomItems(o.items, o.title);
     else exitQuiz();
@@ -1143,6 +1531,55 @@
     if (key === "e" || key === "E") { ev.preventDefault(); openEditCurrentCard(); return; }
     if (key === "?") { ev.preventDefault(); openSrsGuide(); return; }
     if (key === "Escape") { ev.preventDefault(); if (state.zoomActive) hideZoomOverlay(); else exitQuiz(); }
+  }
+
+  function bindSettingsSyncObserver() {
+    const modal = document.getElementById("settings-modal");
+    if (modal && modal.dataset.quizSettingsObserved !== "1") {
+      modal.dataset.quizSettingsObserved = "1";
+      let wasOpen = !modal.classList.contains("hidden");
+      const obs = new MutationObserver(() => {
+        const isOpen = !modal.classList.contains("hidden");
+        if (isOpen && !wasOpen) {
+          pauseTimers();
+          state.settingsDirtyWhileOpen = false;
+        } else if (!isOpen && wasOpen) {
+          const nextSnap = snapshotLiveSettings(getSettings());
+          const prevSnap = state.lastAppliedSettings || nextSnap;
+          state.settingsDirtyWhileOpen = false;
+          if (state.active) {
+            applyLiveSettingsUpdate(prevSnap, nextSnap);
+          } else {
+            state.lastAppliedSettings = nextSnap;
+          }
+        }
+        wasOpen = isOpen;
+      });
+      obs.observe(modal, { attributes: true, attributeFilter: ["class"] });
+    }
+
+    if (!state.settingsEventBound) {
+      state.settingsEventBound = true;
+      window.addEventListener("app:settings-updated", (ev) => {
+        const settingsModal = document.getElementById("settings-modal");
+        const modalOpen = settingsModal && !settingsModal.classList.contains("hidden");
+        if (modalOpen) {
+          state.settingsDirtyWhileOpen = true;
+          return;
+        }
+        if (!state.active) {
+          state.lastAppliedSettings = snapshotLiveSettings((ev && ev.detail) || getSettings());
+          return;
+        }
+        if (state.liveSettingsTimer) clearTimeout(state.liveSettingsTimer);
+        state.liveSettingsTimer = setTimeout(() => {
+          state.liveSettingsTimer = null;
+          const nextSnap = snapshotLiveSettings(getSettings());
+          const prevSnap = state.lastAppliedSettings || nextSnap;
+          applyLiveSettingsUpdate(prevSnap, nextSnap);
+        }, 120);
+      });
+    }
   }
 
   function bindEvents() {
@@ -1248,6 +1685,8 @@
       const q = getQuestionTextAndLang(item);
       return { main: q.main, sub: q.sub };
     });
+
+    bindSettingsSyncObserver();
 
     document.addEventListener("click", (ev) => {
       if (!ev.target.closest("[data-open-srs-guide]")) return;
