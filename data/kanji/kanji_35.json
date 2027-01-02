@@ -1,0 +1,102 @@
+[
+  {
+    "front": "毎日",
+    "back": "まいにち\nMỗi ngày, hằng ngày | HV: MỖI NHẬT (毎: mỗi; 日: ngày). [Danh từ / Phó từ] Lặp lại tất cả các ngày. [Buổi 35 · 毎]"
+  },
+  {
+    "front": "毎月",
+    "back": "まいつき / まいげつ\nMỗi tháng, hằng tháng | HV: MỖI NGUYỆT. [Danh từ / Phó từ] Cả hai cách đọc đều đúng và thông dụng. [Buổi 35 · 毎]"
+  },
+  {
+    "front": "毎年",
+    "back": "まいとし / まいねん\nMỗi năm, hằng năm | HV: MỖI NIÊN. [Danh từ / Phó từ] Cả hai cách đọc đều đúng. [Buổi 35 · 毎]"
+  },
+  {
+    "front": "毎週",
+    "back": "まいしゅう\nMỗi tuần, hằng tuần | HV: MỖI CHU (毎: mỗi; 週: tuần). [Danh từ / Phó từ] Lặp lại đều đặn theo tuần. [Buổi 35 · 毎/週]"
+  },
+  {
+    "front": "毎晩",
+    "back": "まいばん\nMỗi tối, tối nào cũng | HV: MỖI VÃN (毎: mỗi; 晩: tối). [Danh từ / Phó từ] Lặp lại mỗi buổi tối. [Buổi 35 · 毎]"
+  },
+  {
+    "front": "今週",
+    "back": "こんしゅう\nTuần này | HV: KIM CHU (今: nay; 週: tuần). [Danh từ] Tuần hiện tại. [Buổi 35 · 週]"
+  },
+  {
+    "front": "来週",
+    "back": "らいしゅう\nTuần sau | HV: LAI CHU (来: tới; 週: tuần). [Danh từ] Tuần kế tiếp. [Buổi 35 · 週]"
+  },
+  {
+    "front": "先週",
+    "back": "せんしゅう\nTuần trước | HV: TIÊN CHU (先: trước; 週: tuần). [Danh từ] Tuần vừa qua. [Buổi 35 · 週]"
+  },
+  {
+    "front": "週末",
+    "back": "しゅうまつ\nCuối tuần | HV: CHU MẠT (週: tuần; 末: cuối). [Danh từ] Thứ bảy và chủ nhật. [Buổi 35 · 週]"
+  },
+  {
+    "front": "一週間",
+    "back": "いっしゅうかん\nMột tuần (khoảng thời gian) | HV: NHẤT CHU GIAN. [Danh từ] Lưu ý biến âm xúc âm いっしゅうかん. [Buổi 35 · 週]"
+  },
+  {
+    "front": "映画",
+    "back": "えいが\nPhim ảnh | HV: ẢNH HỌA (映: chiếu; 画: hình). [Danh từ] Phim điện ảnh chiếu rạp. [Buổi 35 · 映/画]"
+  },
+  {
+    "front": "映画館",
+    "back": "えいがかん\nRạp chiếu phim | HV: ẢNH HỌA QUÁN (映画: phim; 館: tòa nhà). [Danh từ] Địa điểm chiếu phim điện ảnh. [Buổi 35 · 映/館]"
+  },
+  {
+    "front": "漫画",
+    "back": "まんが\nTruyện tranh (Manga) | HV: MẠN HỌA (漫: phóng khoáng; 画: tranh). [Danh từ] Truyện tranh Nhật Bản. [Buổi 35 · 画]"
+  },
+  {
+    "front": "画家",
+    "back": "がか\nHọa sĩ | HV: HỌA GIA (画: vẽ; 家: chuyên gia). [Danh từ] Nghệ sĩ sáng tác tranh vẽ. [Buổi 35 · 画]"
+  },
+  {
+    "front": "絵画",
+    "back": "かいが\nHội họa, tranh vẽ | HV: HỘI HỌA (絵: tranh; 画: vẽ). [Danh từ] Nghệ thuật vẽ tranh nói chung (trang trọng). [Buổi 35 · 画]"
+  },
+  {
+    "front": "計画",
+    "back": "けいかく\nKế hoạch | HV: KẾ HOẠCH (計: tính; 画: vạch). [Danh từ / する] Bản dự tính, lịch trình thực hiện việc gì đó. [Buổi 35 · 画]"
+  },
+  {
+    "front": "図書館",
+    "back": "としょかん\nThư viện | HV: ĐỒ THƯ QUÁN (図: hình; 書: sách; 館: tòa nhà). [Danh từ] Nơi mượn và đọc sách công cộng hoặc trong trường. [Buổi 35 · 図/館]"
+  },
+  {
+    "front": "美術館",
+    "back": "びじゅつかん\nBảo tàng mỹ thuật | HV: MỸ THUẬT QUÁN. [Danh từ] Nơi trưng bày tranh, tượng, tác phẩm nghệ thuật. [Buổi 35 · 館]"
+  },
+  {
+    "front": "公園",
+    "back": "こうえん\nCông viên | HV: CÔNG VIÊN (公: chung; 園: vườn). [Danh từ] Khu vườn công cộng để vui chơi, dạo bộ. [Buổi 35 · 公/園]"
+  },
+  {
+    "front": "公立",
+    "back": "こうりつ\nCông lập | HV: CÔNG LẬP (公: công; 立: lập). [Danh từ] Trường học, cơ sở do chính quyền địa phương lập. Phân biệt 国立, 私立. [Buổi 35 · 公]"
+  },
+  {
+    "front": "公平",
+    "back": "こうへい\nCông bằng | HV: CÔNG BẰNG (公: chung; 平: ngang bằng). [Tính từ な] Không thiên vị, bình đẳng cho mọi người. [Buổi 35 · 公]"
+  },
+  {
+    "front": "公開",
+    "back": "こうかい\nCông khai | HV: CÔNG KHAI (公: công; 開: mở). [Danh từ / する] Mở rộng cho công chúng biết/xem (vd: 映画公開 công chiếu phim). [Buổi 35 · 公]"
+  },
+  {
+    "front": "動物園",
+    "back": "どうぶつえん\nVườn bách thú, sở thú | HV: ĐỘNG VẬT VIÊN. [Danh từ] Nơi nuôi và trưng bày động vật hoang dã. [Buổi 35 · 園]"
+  },
+  {
+    "front": "遊園地",
+    "back": "ゆうえんち\nKhu vui chơi giải trí | HV: DU VIÊN ĐỊA (遊: chơi; 園: vườn; 地: đất). [Danh từ] Công viên có vòng quay, tàu lượn siêu tốc... [Buổi 35 · 園]"
+  },
+  {
+    "front": "幼稚園",
+    "back": "ようちえん\nTrường mẫu giáo | HV: ẤU TRĨ VIÊN (幼稚: nhỏ tuổi; 園: vườn). [Danh từ] Trường dành cho trẻ 3–5 tuổi trước khi vào tiểu học. [Buổi 35 · 園]"
+  }
+]
